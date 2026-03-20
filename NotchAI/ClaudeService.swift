@@ -35,6 +35,7 @@ final class ClaudeService: ObservableObject {
     var onDone: (() -> Void)?
     var onError: ((String) -> Void)?
     var onTool: ((String, String) -> Void)?
+    var onActivity: ((String) -> Void)?
 
     /// Track in-flight request so we can cancel it before sending a new one
     private var currentTask: Task<Void, Never>?
@@ -156,6 +157,10 @@ final class ClaudeService: ObservableObject {
             case "tool":
                 if let name = json["name"] as? String, let status = json["status"] as? String {
                     self.onTool?(name, status)
+                }
+            case "activity":
+                if let summary = json["summary"] as? String {
+                    self.onActivity?(summary)
                 }
             default:
                 break

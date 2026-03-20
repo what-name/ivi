@@ -143,22 +143,29 @@ struct NotchExpandedView: View {
                             .id(msg.id)
                     }
 
-                    if state.isStreaming && !state.streamingText.isEmpty {
-                        MarkdownContent(text: state.streamingText)
-                            .id("streaming")
-                    }
+                    if state.isStreaming {
+                        VStack(alignment: .leading, spacing: 6) {
+                            // Activity summaries (tool use feedback)
+                            ForEach(Array(state.activitySummaries.enumerated()), id: \.offset) { _, summary in
+                                ActivityLine(summary: summary)
+                            }
 
-                    if state.isStreaming && state.streamingText.isEmpty {
-                        HStack(spacing: 6) {
-                            StreamingDots()
-                            if let tool = state.activeTool {
-                                Text(tool)
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundColor(ARC.cyan.opacity(0.6))
+                            if !state.streamingText.isEmpty {
+                                MarkdownContent(text: state.streamingText)
+                            } else {
+                                // Still waiting for text — show dots
+                                HStack(spacing: 6) {
+                                    StreamingDots()
+                                    if let tool = state.activeTool {
+                                        Text(tool)
+                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                            .foregroundColor(ARC.cyan.opacity(0.6))
+                                    }
+                                }
+                                .padding(.vertical, 4)
                             }
                         }
-                        .padding(.vertical, 4)
-                        .id("dots")
+                        .id("streaming")
                     }
 
                     Color.clear.frame(height: 1).id("bottom")
@@ -209,8 +216,28 @@ struct MessageBubble: View {
                     )
             }
         } else {
-            MarkdownContent(text: message.content)
+            VStack(alignment: .leading, spacing: 6) {
+                if !message.activities.isEmpty {
+                    ForEach(Array(message.activities.enumerated()), id: \.offset) { _, summary in
+                        ActivityLine(summary: summary)
+                    }
+                }
+                MarkdownContent(text: message.content)
+            }
         }
+    }
+}
+
+// MARK: - Activity Line
+
+struct ActivityLine: View {
+    let summary: String
+
+    var body: some View {
+        Text(summary)
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundColor(ARC.cream.opacity(0.35))
+            .lineLimit(1)
     }
 }
 
@@ -234,11 +261,11 @@ struct MarkdownContent: View {
                         .font(.system(size: 15, weight: .regular))
                         .foregroundColor(ARC.cream.opacity(0.8))
                         .lineSpacing(4)
+                        .textSelection(.enabled)
                         .padding(.top, 4)
                 }
             }
         }
-        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -5,6 +5,7 @@ struct Message: Identifiable, Equatable {
     let id = UUID()
     let role: String // "user" or "assistant"
     let content: String
+    var activities: [String] = []
 }
 
 @MainActor
@@ -18,7 +19,11 @@ class NotchState: ObservableObject {
     @Published var isStreaming: Bool = false
     @Published var shouldFocusInput: Bool = false
     @Published var activeTool: String? = nil
+    @Published var activitySummaries: [String] = []
     @Published var isRecording: Bool = false
+
+    /// Activities buffered while tool is running — promoted to activitySummaries when text arrives
+    private var pendingActivities: [String] = []
 
     var hasMessages: Bool { !messages.isEmpty || isStreaming }
 
@@ -31,18 +36,28 @@ class NotchState: ObservableObject {
     private func setupClaudeCallbacks() {
         claude.onToken = { [weak self] token in
             Task { @MainActor in
-                self?.streamingText += token
+                guard let self else { return }
+                // Text arriving means any running tool just finished
+                self.flushPendingActivities()
+                self.activeTool = nil
+                self.streamingText += token
             }
         }
 
         claude.onDone = { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
+                self.flushPendingActivities()
                 let finalText = self.streamingText
                 if !finalText.isEmpty {
-                    self.messages.append(Message(role: "assistant", content: finalText))
+                    self.messages.append(Message(
+                        role: "assistant",
+                        content: finalText,
+                        activities: self.activitySummaries
+                    ))
                 }
                 self.streamingText = ""
+                self.activitySummaries = []
                 self.isLoading = false
                 self.isStreaming = false
                 self.activeTool = nil
@@ -71,7 +86,25 @@ class NotchState: ObservableObject {
             }
         }
 
+        claude.onActivity = { [weak self] summary in
+            Task { @MainActor in
+                guard let self else { return }
+                // Show the rich summary as the live cyan indicator
+                self.activeTool = summary
+                // Buffer — will move to grey list once the tool finishes
+                self.pendingActivities.append(summary)
+            }
+        }
+
         // NOTE: Do NOT connect here — AppDelegate connects after sidecar is running
+    }
+
+    /// Move buffered activities into the visible list
+    private func flushPendingActivities() {
+        if !pendingActivities.isEmpty {
+            activitySummaries.append(contentsOf: pendingActivities)
+            pendingActivities.removeAll()
+        }
     }
 
     func reset() {
@@ -82,6 +115,8 @@ class NotchState: ObservableObject {
         isStreaming = false
         shouldFocusInput = false
         activeTool = nil
+        activitySummaries = []
+        pendingActivities = []
     }
 
     /// Stops streaming state without wiping conversation history
@@ -103,6 +138,8 @@ class NotchState: ObservableObject {
         isLoading = false
         isStreaming = false
         activeTool = nil
+        activitySummaries = []
+        pendingActivities = []
         claude.newConversation()
     }
 

@@ -22,6 +22,37 @@ import {
 
 const PORT = 52945;
 
+/** Build a human-readable one-liner from a tool_use block */
+function toolSummary(name: string, input: Record<string, any>): string {
+  const file = input.file_path as string | undefined;
+  const short = (p: string) => {
+    const parts = p.split("/");
+    return parts.length <= 3 ? p : ".../" + parts.slice(-2).join("/");
+  };
+  switch (name) {
+    case "Read":
+      return file ? `Read ${short(file)}` : "Read file";
+    case "Write":
+      return file ? `Wrote ${short(file)}` : "Wrote file";
+    case "Edit":
+      return file ? `Edited ${short(file)}` : "Edited file";
+    case "Bash": {
+      const cmd = (input.command as string) || "";
+      return `$ ${cmd.length > 60 ? cmd.substring(0, 57) + "..." : cmd}`;
+    }
+    case "Glob":
+      return `Search: ${input.pattern || "files"}`;
+    case "Grep":
+      return `Grep: ${input.pattern || "pattern"}`;
+    case "WebSearch":
+      return `Web: ${input.query || "search"}`;
+    case "WebFetch":
+      return `Fetch: ${short(input.url || "url")}`;
+    default:
+      return name;
+  }
+}
+
 // System prompt — embedded here because V2 SDK doesn't support systemPrompt
 // param and doesn't load CLAUDE.md. Prepended to the first message of each
 // conversation so Claude adopts the ivi identity.
@@ -99,11 +130,12 @@ async function handleMessage(userMessage: string) {
             emittedText = true;
           }
           if (block.type === "tool_use") {
+            const summary = toolSummary(block.name, block.input as Record<string, any>);
             send({ type: "tool", name: block.name, status: "start" });
+            send({ type: "activity", summary });
           }
         }
       }
-
       if (msg.type === "result") {
         send({ type: "done" });
         console.log(`[ivi] Response complete`);
@@ -202,8 +234,10 @@ async function processHTTPMessage(
             emittedText = true;
           }
           if (block.type === "tool_use") {
-            console.log(`[ivi] Tool: ${block.name}`);
+            const summary = toolSummary(block.name, block.input as Record<string, any>);
+            console.log(`[ivi] Tool: ${summary}`);
             emit({ type: "tool", name: block.name, status: "start" });
+            emit({ type: "activity", summary });
           }
         }
       }
