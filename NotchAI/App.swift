@@ -197,7 +197,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func findSidecarDir() -> URL? {
         // Check relative to the app bundle first, then known paths
         let knownPath = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Desktop/Files/AI/Cortex/tools/notch-ai/sidecar")
+            .appendingPathComponent("Desktop/Files/AI/ivi/sidecar")
         if FileManager.default.fileExists(atPath: knownPath.appendingPathComponent("server.ts").path) {
             return knownPath
         }
