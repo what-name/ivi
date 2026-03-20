@@ -224,6 +224,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var optionSpaceDownTime: Date?
     private var isVoiceRecording = false
     private static let holdThreshold: TimeInterval = 0.2 // 200ms
+    /// Whether we consumed the Option+Space keyDown — only consume the matching keyUp when true.
+    /// Accessed only from the event tap's runloop thread, so no synchronization needed.
+    nonisolated(unsafe) private static var optionSpaceActive = false
 
     private func requestAccessibilityIfNeeded() {
         let trusted = AXIsProcessTrustedWithOptions(
@@ -242,7 +245,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     let tap = Unmanaged<AnyObject>.fromOpaque(refcon).takeUnretainedValue() as! CFMachPort
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
-                return Unmanaged.passRetained(event)
+                return Unmanaged.passUnretained(event)
             }
 
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
@@ -250,16 +253,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let isOptionSpace = keyCode == 49 && flags.contains(.maskAlternate) &&
                 !flags.contains(.maskCommand) && !flags.contains(.maskControl) && !flags.contains(.maskShift)
 
-            // Option+Space keyDown
+            // Option+Space keyDown — consume it, mark active
             if type == .keyDown && isOptionSpace {
+                AppDelegate.optionSpaceActive = true
                 DispatchQueue.main.async {
                     AppDelegate.shared?.handleOptionSpaceDown()
                 }
                 return nil
             }
 
-            // Option+Space keyUp (keyCode 49 = space)
-            if type == .keyUp && keyCode == 49 {
+            // Space keyUp — only consume if WE consumed the matching keyDown
+            if type == .keyUp && keyCode == 49 && AppDelegate.optionSpaceActive {
+                AppDelegate.optionSpaceActive = false
                 DispatchQueue.main.async {
                     AppDelegate.shared?.handleOptionSpaceUp()
                 }
@@ -267,16 +272,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             // Option key released while recording (flagsChanged, option no longer held)
-            if type == .flagsChanged && !flags.contains(.maskAlternate) {
+            if type == .flagsChanged && !flags.contains(.maskAlternate) && AppDelegate.optionSpaceActive {
+                AppDelegate.optionSpaceActive = false
                 DispatchQueue.main.async {
                     if AppDelegate.shared?.isVoiceRecording == true {
                         AppDelegate.shared?.handleOptionSpaceUp()
                     }
                 }
-                // Don't consume flagsChanged events
+                // Don't consume flagsChanged — not ours to take
             }
 
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
         }
 
         guard let tap = CGEvent.tapCreate(
