@@ -1,0 +1,7 @@
+.DS_Store
+Spotlight/
+xcuserdata/
+DerivedData/
+*.xcscmblueprint
+sidecar/node_modules/
+sidecar/bun.lock
