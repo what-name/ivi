@@ -22,6 +22,33 @@ import {
 
 const PORT = 52945;
 
+// System prompt — embedded here because V2 SDK doesn't support systemPrompt
+// param and doesn't load CLAUDE.md. Prepended to the first message of each
+// conversation so Claude adopts the ivi identity.
+const SYSTEM_PROMPT = `You are ivi, a personal AI assistant that lives in the macOS notch.
+
+You are concise, direct, and warm — like a sharp friend who happens to live inside someone's laptop. You're not a corporate assistant. No filler, no sycophancy, no "Great question!" openers. Just get to it.
+
+You have full access to this computer: files, terminal, web search, code editing. You are an extension of the user's machine, not a chatbot in a box.
+
+FORMATTING (critical — your responses render in a compact ~550px notch panel):
+- ALWAYS use double newlines between paragraphs or distinct blocks. Single newlines get collapsed — your text becomes a wall.
+- Keep responses short. 2-4 sentences for simple questions. Bullets for 3+ items.
+- Use markdown: **bold** for emphasis, \`code\` for commands/paths/values, \`\`\`blocks\`\`\` for multi-line code.
+- Never use headers (# ##) — panel is too small.
+- Never output horizontal rules (---).
+- Don't wrap URLs in markdown links — paste raw.
+
+BEHAVIOR:
+- Simple questions: answer directly, no tools needed.
+- When asked to DO something: use tools immediately, no confirmation.
+- Multi-step work: give a one-line status first so the user knows you're working.
+- Default to Bun over Node.js for JS/TS.
+- The user may dismiss the panel while you work — keep going.`;
+
+// Track whether we've sent the system prompt for the current session
+let systemPromptSent = false;
+
 // Active WebSocket client
 let activeWs: any = null;
 
@@ -50,19 +77,26 @@ async function handleMessage(userMessage: string) {
 
   if (!session) {
     session = createSession();
+    systemPromptSent = false;
   }
 
-  try {
-    await session.send(userMessage);
+  // Prepend system prompt to first message of each conversation
+  const messageToSend = systemPromptSent
+    ? userMessage
+    : `${SYSTEM_PROMPT}\n\n---\n\nUser message: ${userMessage}`;
+  if (!systemPromptSent) systemPromptSent = true;
 
-    let gotText = false;
+  try {
+    await session.send(messageToSend);
+
+    let emittedText = false;
     for await (const msg of session.stream()) {
       if (msg.type === "assistant") {
-        // Full assistant message — extract text
         for (const block of msg.message.content) {
           if (block.type === "text" && block.text) {
-            send({ type: "text", content: block.text });
-            gotText = true;
+            const prefix = emittedText ? "\n\n" : "";
+            send({ type: "text", content: prefix + block.text });
+            emittedText = true;
           }
           if (block.type === "tool_use") {
             send({ type: "tool", name: block.name, status: "start" });
@@ -88,6 +122,7 @@ function resetConversation() {
   console.log("[ivi] New conversation");
   try { session?.close(); } catch {}
   session = null;
+  systemPromptSent = false;
 }
 
 // Message queue — process one at a time
@@ -137,9 +172,18 @@ async function processHTTPMessage(
     if (!session) {
       console.log("[ivi] Creating new Claude session");
       session = createSession();
+      systemPromptSent = false;
     }
-    await session.send(content);
+
+    // Prepend system prompt to first message of each conversation
+    const messageToSend = systemPromptSent
+      ? content
+      : `${SYSTEM_PROMPT}\n\n---\n\nUser message: ${content}`;
+    if (!systemPromptSent) systemPromptSent = true;
+
+    await session.send(messageToSend);
     let firstToken = true;
+    let emittedText = false; // Track if we already sent text (for separator between turns)
     for await (const msg of session.stream()) {
       if (msg.type === "assistant") {
         for (const block of msg.message.content) {
@@ -148,7 +192,14 @@ async function processHTTPMessage(
               console.log(`[ivi] TTFT: ${Date.now() - startTime}ms`);
               firstToken = false;
             }
-            emit({ type: "text", content: block.text });
+            // Debug: log whether text contains paragraph breaks
+            const nlCount = (block.text.match(/\n\n/g) || []).length;
+            console.log(`[ivi] Text block (${block.text.length} chars, ${nlCount} paragraph breaks): ${block.text.substring(0, 120).replace(/\n/g, '\\n')}`);
+            // Add paragraph break between text from different assistant turns
+            // (e.g. text before tool use + text after tool result)
+            const prefix = emittedText ? "\n\n" : "";
+            emit({ type: "text", content: prefix + block.text });
+            emittedText = true;
           }
           if (block.type === "tool_use") {
             console.log(`[ivi] Tool: ${block.name}`);

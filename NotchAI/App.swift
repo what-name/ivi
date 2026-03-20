@@ -23,6 +23,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var sidecarProcess: Process?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppDelegate.shared = self
+
+        // Load speech models in background
+        VoiceManager.shared.loadModels()
+
         // Menu bar icon
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
@@ -215,6 +220,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Hotkey
 
+    /// Track Option+Space hold state for push-to-talk
+    private var optionSpaceDownTime: Date?
+    private var isVoiceRecording = false
+    private static let holdThreshold: TimeInterval = 0.2 // 200ms
+
     private func requestAccessibilityIfNeeded() {
         let trusted = AXIsProcessTrustedWithOptions(
             [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
@@ -223,7 +233,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupEventTap() {
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
+        // Listen for both keyDown AND keyUp to detect hold vs tap
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
 
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -236,14 +247,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
-
-            if keyCode == 49 && flags.contains(.maskAlternate) &&
+            let isOptionSpace = keyCode == 49 && flags.contains(.maskAlternate) &&
                 !flags.contains(.maskCommand) && !flags.contains(.maskControl) && !flags.contains(.maskShift)
-            {
+
+            // Option+Space keyDown
+            if type == .keyDown && isOptionSpace {
                 DispatchQueue.main.async {
-                    NotchManager.shared.toggle()
+                    AppDelegate.shared?.handleOptionSpaceDown()
                 }
                 return nil
+            }
+
+            // Option+Space keyUp (keyCode 49 = space)
+            if type == .keyUp && keyCode == 49 {
+                DispatchQueue.main.async {
+                    AppDelegate.shared?.handleOptionSpaceUp()
+                }
+                return nil
+            }
+
+            // Option key released while recording (flagsChanged, option no longer held)
+            if type == .flagsChanged && !flags.contains(.maskAlternate) {
+                DispatchQueue.main.async {
+                    if AppDelegate.shared?.isVoiceRecording == true {
+                        AppDelegate.shared?.handleOptionSpaceUp()
+                    }
+                }
+                // Don't consume flagsChanged events
             }
 
             return Unmanaged.passRetained(event)
@@ -268,7 +298,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         logger.info("CGEventTap active — Option+Space hotkey ready")
     }
 
+    static weak var shared: AppDelegate?
+
+    func handleOptionSpaceDown() {
+        // Ignore key repeat
+        guard optionSpaceDownTime == nil else { return }
+        optionSpaceDownTime = Date()
+
+        // After hold threshold, start recording
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold) { [weak self] in
+            guard let self, let downTime = self.optionSpaceDownTime else { return }
+            let elapsed = Date().timeIntervalSince(downTime)
+            if elapsed >= Self.holdThreshold && !self.isVoiceRecording {
+                self.isVoiceRecording = true
+                logger.info("Hold detected — starting voice recording")
+                NotchManager.shared.show()
+                // Interrupt Claude if responding — user is about to speak
+                ClaudeService.shared.interrupt()
+                NotchState.shared.clearStreaming()
+                VoiceManager.shared.startRecording()
+                NotchState.shared.isRecording = true
+            }
+        }
+    }
+
+    func handleOptionSpaceUp() {
+        let downTime = optionSpaceDownTime
+        optionSpaceDownTime = nil
+
+        if isVoiceRecording {
+            // Was recording — stop and transcribe (fire and forget)
+            // NEVER cancel transcriptions. If user re-holds quickly,
+            // this transcription still completes and sends. Nothing is lost.
+            isVoiceRecording = false
+            logger.info("Released — stopping recording, transcribing")
+            NotchState.shared.isRecording = false
+            Task { @MainActor in
+                if let text = await VoiceManager.shared.stopAndTranscribe() {
+                    NotchState.shared.inputText = text
+                    NotchState.shared.submit()
+                }
+            }
+        } else {
+            // Quick tap — toggle notch (normal behavior)
+            if let downTime, Date().timeIntervalSince(downTime) < Self.holdThreshold {
+                NotchManager.shared.toggle()
+            }
+        }
+    }
+
     private func setupFallbackMonitors() {
+        // Fallback monitors for when event tap isn't available
+        // These only handle tap (not hold) since NSEvent monitors can't reliably
+        // track keyUp for global events
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.modifierFlags.contains(.option) && event.keyCode == 49
                 && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.control)

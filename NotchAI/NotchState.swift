@@ -18,6 +18,7 @@ class NotchState: ObservableObject {
     @Published var isStreaming: Bool = false
     @Published var shouldFocusInput: Bool = false
     @Published var activeTool: String? = nil
+    @Published var isRecording: Bool = false
 
     var hasMessages: Bool { !messages.isEmpty || isStreaming }
 

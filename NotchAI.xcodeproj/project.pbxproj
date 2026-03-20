@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		0090C96CA6D8D1B25A11D636 /* DynamicNotchKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB1555B80ADB92998ED2E36 /* DynamicNotchKit */; };
 		45FDC01C4D7C860E157A38BD /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DB6EDF1FB0A5F4F1F7A78F2 /* App.swift */; };
+		7348982547C15D0E03136CC7 /* VoiceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73AF84A0D54748D99B963991 /* VoiceManager.swift */; };
 		A98699B004F7B59EF76ABB2A /* NotchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5BBD946E9E3422A5E896712 /* NotchState.swift */; };
+		B960C5C80979376651D00058 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = F58BCF0C4F0DEF2828060431 /* FluidAudio */; };
 		BE70506D974A9868F729E79E /* NotchManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE561932207A62D0E67FEE1C /* NotchManager.swift */; };
 		C15B80189AEAAEC05C154981 /* ClaudeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B12F343C3846C6FC4388E8 /* ClaudeService.swift */; };
 		CC53C71FE9AACBAC2EB3E8B9 /* NotchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B511DFC1DF73279C58FF70 /* NotchViews.swift */; };
@@ -17,7 +19,9 @@
 
 /* Begin PBXFileReference section */
 		14B12F343C3846C6FC4388E8 /* ClaudeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeService.swift; sourceTree = "<group>"; };
+		56618912DB3558E070DDA023 /* FluidAudio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = FluidAudio; path = "../IVI-old/FluidAudio"; sourceTree = SOURCE_ROOT; };
 		5962F87B6B532DAB8F9C6B56 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		73AF84A0D54748D99B963991 /* VoiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceManager.swift; sourceTree = "<group>"; };
 		825ADD855CE2DAF947A4876C /* NotchAI.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotchAI.entitlements; sourceTree = "<group>"; };
 		9DB6EDF1FB0A5F4F1F7A78F2 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		C5BBD946E9E3422A5E896712 /* NotchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchState.swift; sourceTree = "<group>"; };
@@ -32,6 +36,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0090C96CA6D8D1B25A11D636 /* DynamicNotchKit in Frameworks */,
+				B960C5C80979376651D00058 /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -48,8 +53,17 @@
 				FE561932207A62D0E67FEE1C /* NotchManager.swift */,
 				C5BBD946E9E3422A5E896712 /* NotchState.swift */,
 				D6B511DFC1DF73279C58FF70 /* NotchViews.swift */,
+				73AF84A0D54748D99B963991 /* VoiceManager.swift */,
 			);
 			path = NotchAI;
+			sourceTree = "<group>";
+		};
+		B97C3EB6F13A49DE696C90C5 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				56618912DB3558E070DDA023 /* FluidAudio */,
+			);
+			name = Packages;
 			sourceTree = "<group>";
 		};
 		E7799A819FB56EE6869516E9 /* Products */ = {
@@ -64,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				6A393BC07FFB9734F28EB507 /* NotchAI */,
+				B97C3EB6F13A49DE696C90C5 /* Packages */,
 				E7799A819FB56EE6869516E9 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -85,6 +100,7 @@
 			name = NotchAI;
 			packageProductDependencies = (
 				7CB1555B80ADB92998ED2E36 /* DynamicNotchKit */,
+				F58BCF0C4F0DEF2828060431 /* FluidAudio */,
 			);
 			productName = NotchAI;
 			productReference = F16FB79BAF80D70CCC0C9FF5 /* NotchAI.app */;
@@ -116,6 +132,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				FA649F17EE53682BCBABE00D /* XCRemoteSwiftPackageReference "DynamicNotchKit" */,
+				38EC5003305FCD3D8962E61C /* XCLocalSwiftPackageReference "../IVI-old/FluidAudio" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E7799A819FB56EE6869516E9 /* Products */;
@@ -137,6 +154,7 @@
 				BE70506D974A9868F729E79E /* NotchManager.swift in Sources */,
 				A98699B004F7B59EF76ABB2A /* NotchState.swift in Sources */,
 				CC53C71FE9AACBAC2EB3E8B9 /* NotchViews.swift in Sources */,
+				7348982547C15D0E03136CC7 /* VoiceManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -331,6 +349,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		38EC5003305FCD3D8962E61C /* XCLocalSwiftPackageReference "../IVI-old/FluidAudio" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../IVI-old/FluidAudio";
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		FA649F17EE53682BCBABE00D /* XCRemoteSwiftPackageReference "DynamicNotchKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -347,6 +372,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = FA649F17EE53682BCBABE00D /* XCRemoteSwiftPackageReference "DynamicNotchKit" */;
 			productName = DynamicNotchKit;
+		};
+		F58BCF0C4F0DEF2828060431 /* FluidAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FluidAudio;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

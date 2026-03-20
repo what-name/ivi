@@ -9,6 +9,8 @@ packages:
   DynamicNotchKit:
     url: https://github.com/MrKai77/DynamicNotchKit
     from: "1.0.0"
+  FluidAudio:
+    path: ../IVI-old/FluidAudio
 targets:
   NotchAI:
     type: application
@@ -27,5 +29,6 @@ targets:
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
     dependencies:
       - package: DynamicNotchKit
+      - package: FluidAudio
     entitlements:
       path: NotchAI/NotchAI.entitlements

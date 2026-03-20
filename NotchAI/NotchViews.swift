@@ -74,42 +74,58 @@ struct NotchExpandedView: View {
 
     private var inputArea: some View {
         HStack(spacing: 10) {
-            // Accent mark — small vertical stripe
-            RoundedRectangle(cornerRadius: 1)
-                .fill(
-                    LinearGradient(
-                        colors: [ARC.orange, ARC.yellow],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 2, height: 16)
-
-            TextField("Ask anything...", text: $state.inputText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14, weight: .medium, design: .default))
-                .foregroundColor(ARC.cream)
-                .focused($isInputFocused)
-                .onAppear {
-                    // Grab focus when view appears (new mount or reopen)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        isInputFocused = true
-                    }
-                }
-                .onSubmit {
-                    state.submit()
-                }
-
-            if state.isLoading {
-                LoadingSpinner()
+            if state.isRecording {
+                // Recording indicator — pulsing red dot
+                RecordingIndicator()
                     .frame(width: 16, height: 16)
-            } else if !state.inputText.isEmpty {
-                Button(action: { state.submit() }) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 17))
-                        .foregroundStyle(ARC.cream.opacity(0.4))
+
+                Text("Listening...")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(ARC.red.opacity(0.9))
+
+                Spacer()
+
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(ARC.red.opacity(0.7))
+            } else {
+                // Accent mark — small vertical stripe
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(
+                        LinearGradient(
+                            colors: [ARC.orange, ARC.yellow],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 2, height: 16)
+
+                TextField("Ask anything...", text: $state.inputText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15, weight: .medium, design: .default))
+                    .foregroundColor(ARC.cream)
+                    .focused($isInputFocused)
+                    .onAppear {
+                        // Grab focus when view appears (new mount or reopen)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            isInputFocused = true
+                        }
+                    }
+                    .onSubmit {
+                        state.submit()
+                    }
+
+                if state.isLoading {
+                    LoadingSpinner()
+                        .frame(width: 16, height: 16)
+                } else if !state.inputText.isEmpty {
+                    Button(action: { state.submit() }) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(ARC.cream.opacity(0.4))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 18)
@@ -128,12 +144,7 @@ struct NotchExpandedView: View {
                     }
 
                     if state.isStreaming && !state.streamingText.isEmpty {
-                        Text(markdownAttributed(state.streamingText))
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundColor(ARC.cream.opacity(0.8))
-                            .lineSpacing(3.5)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        MarkdownContent(text: state.streamingText)
                             .id("streaming")
                     }
 
@@ -142,7 +153,7 @@ struct NotchExpandedView: View {
                             StreamingDots()
                             if let tool = state.activeTool {
                                 Text(tool)
-                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                                     .foregroundColor(ARC.cyan.opacity(0.6))
                             }
                         }
@@ -188,7 +199,7 @@ struct MessageBubble: View {
             HStack {
                 Spacer(minLength: 60)
                 Text(message.content)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(ARC.cream)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
@@ -198,24 +209,106 @@ struct MessageBubble: View {
                     )
             }
         } else {
-            Text(markdownAttributed(message.content))
-                .font(.system(size: 13, weight: .regular))
-                .foregroundColor(ARC.cream.opacity(0.8))
-                .lineSpacing(3.5)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownContent(text: message.content)
         }
     }
 }
 
-/// Parse markdown string into AttributedString for SwiftUI rendering
-/// Uses full markdown (not inline-only) so lists, code blocks, and headers render
+// MARK: - Markdown Content (paragraph-aware rendering)
+
+/// Splits text into blocks at every `\n` boundary (respecting code blocks)
+/// and renders each as a separate Text view. Double-newline gaps get more
+/// spacing than single-newline gaps.
+struct MarkdownContent: View {
+    let text: String
+
+    var body: some View {
+        let blocks = splitBlocks(text)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                if block.isGap {
+                    // Paragraph gap (from \n\n) — extra vertical space
+                    Spacer().frame(height: 12)
+                } else {
+                    Text(markdownAttributed(block.content))
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundColor(ARC.cream.opacity(0.8))
+                        .lineSpacing(4)
+                        .padding(.top, 4)
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TextBlock {
+    let content: String
+    let isGap: Bool // true = paragraph gap spacer
+}
+
+/// Split text into individual lines, emitting gap markers for paragraph breaks.
+/// Code blocks are kept intact as a single block.
+private func splitBlocks(_ text: String) -> [TextBlock] {
+    let segments = text.components(separatedBy: "```")
+    var result: [TextBlock] = []
+
+    for (i, segment) in segments.enumerated() {
+        if i % 2 == 1 {
+            // Inside code fence — keep as one block, re-wrap
+            result.append(TextBlock(content: "```\(segment)```", isGap: false))
+        } else {
+            // Split on \n\n first (paragraph breaks), then split each paragraph on \n (line breaks)
+            let paragraphs = segment.components(separatedBy: "\n\n")
+            for (pi, para) in paragraphs.enumerated() {
+                if pi > 0 {
+                    // Insert paragraph gap between paragraphs
+                    result.append(TextBlock(content: "", isGap: true))
+                }
+                let lines = para.components(separatedBy: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                for line in lines {
+                    result.append(TextBlock(content: line, isGap: false))
+                }
+            }
+        }
+    }
+
+    return result.isEmpty ? [TextBlock(content: text, isGap: false)] : result
+}
+
+/// Preserve single newlines that standard markdown would collapse.
+/// Adds two trailing spaces (hard line break) to each non-empty line
+/// outside fenced code blocks. Leaves code blocks untouched.
+private func preserveLineBreaks(_ text: String) -> String {
+    let segments = text.components(separatedBy: "```")
+    return segments.enumerated().map { i, segment in
+        if i % 2 == 1 { return segment } // inside code fence — preserve as-is
+        return segment
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line in
+                let s = String(line)
+                // Empty lines = paragraph breaks, keep them. Lines already
+                // ending with two+ spaces don't need more.
+                if s.isEmpty || s.hasSuffix("  ") { return s }
+                return s + "  "
+            }
+            .joined(separator: "\n")
+    }.joined(separator: "```")
+}
+
+/// Parse markdown string into AttributedString for SwiftUI rendering.
+/// Preprocesses to preserve line breaks, then uses full markdown so
+/// lists, code blocks, and headers render properly.
 private func markdownAttributed(_ string: String) -> AttributedString {
-    if let attributed = try? AttributedString(markdown: string, options: .init(interpretedSyntax: .full)) {
+    let processed = preserveLineBreaks(string)
+    if let attributed = try? AttributedString(markdown: processed, options: .init(interpretedSyntax: .full)) {
         return attributed
     }
     // Fallback: try inline-only if full parsing fails
-    if let attributed = try? AttributedString(markdown: string, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+    if let attributed = try? AttributedString(markdown: processed, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
         return attributed
     }
     return AttributedString(string)
@@ -241,6 +334,23 @@ struct LoadingSpinner: View {
                     style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
                 )
                 .rotationEffect(.degrees(angle))
+        }
+    }
+}
+
+// MARK: - Recording Indicator
+
+struct RecordingIndicator: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let pulse = 0.5 + 0.5 * sin(t * 3) // ~0.5Hz pulse
+
+            Circle()
+                .fill(ARC.red)
+                .frame(width: 8, height: 8)
+                .scaleEffect(0.8 + 0.3 * pulse)
+                .opacity(0.6 + 0.4 * pulse)
         }
     }
 }

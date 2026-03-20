@@ -18,5 +18,7 @@
     <true/>
     <key>NSMainNibFile</key>
     <string></string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>ivi uses the microphone for voice input when you hold Option+Space.</string>
 </dict>
 </plist>
