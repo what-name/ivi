@@ -1,0 +1,31 @@
+name: NotchAI
+options:
+  bundleIdPrefix: com.cortex
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  minimumXcodeGenVersion: "2.40.0"
+packages:
+  DynamicNotchKit:
+    url: https://github.com/MrKai77/DynamicNotchKit
+    from: "1.0.0"
+targets:
+  NotchAI:
+    type: application
+    platform: macOS
+    sources: [NotchAI]
+    settings:
+      base:
+        INFOPLIST_FILE: NotchAI/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.cortex.notchai
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        CODE_SIGN_IDENTITY: "Apple Development"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "XXXXXXXXXX"
+    dependencies:
+      - package: DynamicNotchKit
+    entitlements:
+      path: NotchAI/NotchAI.entitlements

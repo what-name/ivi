@@ -1,0 +1,240 @@
+import AppKit
+import Combine
+import DynamicNotchKit
+import SwiftUI
+
+// MARK: - Compact Indicator Views
+
+struct CompactLeadingView: View {
+    @ObservedObject var state = NotchState.shared
+
+    var body: some View {
+        if state.isLoading || state.isStreaming {
+            // Working — animated sparkle
+            Image(systemName: "sparkle")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(ARC.orange)
+                .symbolEffect(.variableColor.iterative, options: .repeating)
+        } else if state.hasMessages {
+            // Done — green checkmark
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(ARC.green)
+        }
+    }
+}
+
+struct CompactTrailingView: View {
+    var body: some View {
+        EmptyView()
+    }
+}
+
+// MARK: - Notch Manager
+
+@MainActor
+final class NotchManager: ObservableObject {
+    static let shared = NotchManager()
+
+    @Published var isVisible = false
+    /// True when notch is in compact mode (showing indicator in notch ears)
+    @Published var isCompact = false
+
+    private var notch: DynamicNotch<NotchExpandedView, CompactLeadingView, CompactTrailingView>?
+    private var escapeMonitor: Any?
+    private var localEscapeMonitor: Any?
+    private var isTransitioning = false
+    private var doneObserver: AnyCancellable?
+
+    private init() {
+        setupEscapeMonitor()
+        setupDoneObserver()
+    }
+
+    /// Watch for Claude finishing while in compact mode → update indicator
+    private func setupDoneObserver() {
+        doneObserver = NotchState.shared.$isStreaming
+            .combineLatest(NotchState.shared.$isLoading)
+            .sink { [weak self] isStreaming, isLoading in
+                guard let self, self.isCompact, !isStreaming, !isLoading else { return }
+                // Claude finished while compact — keep showing the checkmark
+                // User dismisses manually via Option+Space or Escape
+            }
+    }
+
+    private func setupEscapeMonitor() {
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                Task { @MainActor in
+                    self?.interruptAndHide()
+                }
+            }
+        }
+        localEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                Task { @MainActor in
+                    self?.interruptAndHide()
+                }
+                return nil
+            }
+            return event
+        }
+    }
+
+    func toggle() {
+        if isTransitioning { return }
+
+        if isCompact {
+            // Compact → expand to full
+            expandFromCompact()
+        } else if isVisible {
+            hide()
+        } else {
+            show()
+        }
+    }
+
+    func show() {
+        // If already visible, just re-focus
+        if isVisible {
+            focusInput()
+            return
+        }
+        guard !isTransitioning else { return }
+        isTransitioning = true
+
+        // If compact, expand from compact state
+        if isCompact {
+            expandFromCompact()
+            return
+        }
+
+        // Don't reset messages — keep conversation visible across open/close
+        NotchState.shared.inputText = ""
+
+        let newNotch = DynamicNotch(
+            hoverBehavior: [],
+            style: .notch(topCornerRadius: 12, bottomCornerRadius: 22)
+        ) {
+            NotchExpandedView()
+        } compactLeading: {
+            CompactLeadingView()
+        } compactTrailing: {
+            CompactTrailingView()
+        }
+
+        self.notch = newNotch
+        self.isVisible = true
+
+        Task {
+            await newNotch.expand()
+            self.isTransitioning = false
+            self.focusInput()
+        }
+    }
+
+    func hide() {
+        guard isVisible else { return }
+        guard !isTransitioning else { return }
+        isTransitioning = true
+        isVisible = false
+
+        // If Claude is still working, go to compact mode instead of hiding
+        if NotchState.shared.isStreaming || NotchState.shared.isLoading {
+            isCompact = true
+            Task {
+                if let notch {
+                    await notch.compact()
+                }
+                self.isTransitioning = false
+            }
+            return
+        }
+
+        // Nothing in flight — fully hide
+        let currentNotch = notch
+        self.notch = nil
+
+        Task {
+            if let currentNotch {
+                await currentNotch.hide()
+            }
+            self.isTransitioning = false
+        }
+    }
+
+    /// Expand from compact back to full
+    private func expandFromCompact() {
+        isTransitioning = true
+        isCompact = false
+        isVisible = true
+
+        Task {
+            if let notch {
+                await notch.expand()
+            }
+            self.isTransitioning = false
+            self.focusInput()
+        }
+    }
+
+    /// Dismiss compact indicator entirely
+    private func hideCompact() {
+        guard isCompact else { return }
+        isCompact = false
+
+        let currentNotch = notch
+        self.notch = nil
+
+        Task {
+            if let currentNotch {
+                await currentNotch.hide()
+            }
+        }
+    }
+
+    /// Interrupt Claude and dismiss — for explicit Escape "stop" action
+    func interruptAndHide() {
+        if isCompact {
+            // Escape while compact = interrupt + hide compact
+            if NotchState.shared.isStreaming || NotchState.shared.isLoading {
+                ClaudeService.shared.interrupt()
+                NotchState.shared.clearStreaming()
+            }
+            hideCompact()
+            return
+        }
+
+        if NotchState.shared.isStreaming || NotchState.shared.isLoading {
+            ClaudeService.shared.interrupt()
+            NotchState.shared.clearStreaming()
+        }
+        guard isVisible else { return }
+        guard !isTransitioning else { return }
+        isTransitioning = true
+        isVisible = false
+
+        let currentNotch = notch
+        self.notch = nil
+
+        Task {
+            if let currentNotch {
+                await currentNotch.hide()
+            }
+            self.isTransitioning = false
+        }
+    }
+
+    private func focusInput() {
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            for window in NSApp.windows where window.isVisible && window.level.rawValue >= NSWindow.Level.floating.rawValue {
+                window.makeKey()
+                break
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            NotchState.shared.shouldFocusInput = true
+        }
+    }
+}
