@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import DynamicNotchKit
 import SwiftUI
 
 // MARK: - Compact Indicator Views

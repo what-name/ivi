@@ -6,9 +6,6 @@ options:
   xcodeVersion: "16.0"
   minimumXcodeGenVersion: "2.40.0"
 packages:
-  DynamicNotchKit:
-    url: https://github.com/MrKai77/DynamicNotchKit
-    from: "1.0.0"
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
@@ -29,7 +26,6 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
     dependencies:
-      - package: DynamicNotchKit
       - package: FluidAudio
     entitlements:
       path: NotchAI/NotchAI.entitlements
