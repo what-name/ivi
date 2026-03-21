@@ -4,6 +4,8 @@
 //
 //  Colored shadow that follows the NotchShape mask.
 //  Color cycles through ARC palette. Multiple shadow layers for depth.
+//  Always keeps view identity stable (no if/else branching) so
+//  expand/collapse animations work smoothly.
 //
 
 import SwiftUI
@@ -21,24 +23,21 @@ struct NotchGlowModifier: ViewModifier {
     ]
 
     func body(content: Content) -> some View {
-        if isVisible {
-            TimelineView(.animation) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let color = glowColor(at: t)
+        // Always use TimelineView — stable view identity so animations don't break
+        TimelineView(.animation(minimumInterval: isVisible ? nil : 1.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let color = isVisible ? glowColor(at: t) : .clear
 
-                content
-                    .shadow(color: color.opacity(0.7), radius: 30)
-                    .shadow(color: color.opacity(0.5), radius: 14)
-                    .shadow(color: color.opacity(0.3), radius: 5)
-            }
-        } else {
             content
+                .shadow(color: color.opacity(0.7), radius: 30)
+                .shadow(color: color.opacity(0.5), radius: 14)
+                .shadow(color: color.opacity(0.3), radius: 5)
         }
     }
 
     /// Smoothly interpolate through the ARC palette
     private func glowColor(at t: Double) -> Color {
-        let cycleDuration: Double = 20 // seconds per full cycle (was 10)
+        let cycleDuration: Double = 20
         let progress = (t.truncatingRemainder(dividingBy: cycleDuration)) / cycleDuration
         let totalSegments = Double(colors.count - 1)
         let segment = progress * totalSegments
