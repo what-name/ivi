@@ -198,7 +198,7 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
         closePanelTask = Task {
-            try? await Task.sleep(for: .seconds(0.35))
+            try? await Task.sleep(for: .seconds(0.25)) // Match closingAnimation duration
             guard Task.isCancelled != true else { return }
             deinitializeWindow()
             completion?()

@@ -168,7 +168,7 @@ struct NotchExpandedView: View {
                         .id("streaming")
                     }
 
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear.frame(height: 8).id("bottom")
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
@@ -181,15 +181,16 @@ struct NotchExpandedView: View {
                 }
             )
             .onChange(of: state.streamingText) { _, _ in
-                proxy.scrollTo("bottom")
+                proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onChange(of: state.messages.count) { _, _ in
-                proxy.scrollTo("bottom")
+                proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onAppear {
-                // Scroll to bottom when view reappears (notch reopened)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    proxy.scrollTo("bottom")
+                // Scroll to bottom without animation — both immediately and after layout settles
+                proxy.scrollTo("bottom", anchor: .bottom)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
         }
