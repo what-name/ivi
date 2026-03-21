@@ -5,3 +5,4 @@ DerivedData/
 *.xcscmblueprint
 sidecar/node_modules/
 sidecar/bun.lock
+sidecar/.env

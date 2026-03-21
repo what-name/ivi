@@ -1,180 +1,159 @@
 /**
- * ivi sidecar — Claude Agent SDK V2 bridge
+ * ivi sidecar — Pi agent bridge
  *
- * WebSocket server connecting ivi (Swift notch app) to Claude
- * via the Agent SDK V2 session API.
+ * HTTP+SSE server connecting ivi (Swift notch app) to LLM
+ * via Pi's agent session API with Groq / Kimi K2.
  *
- * Protocol (WebSocket JSON messages):
- *   Client → Server: { type: "message", content: "user text" }
- *   Client → Server: { type: "new" }  (reset conversation)
- *   Server → Client: { type: "text", content: "token" }
- *   Server → Client: { type: "done" }
- *   Server → Client: { type: "error", content: "..." }
- *   Server → Client: { type: "tool", name: "Bash", status: "start"|"done" }
- *   Server → Client: { type: "ready" }
+ * Protocol (HTTP SSE):
+ *   POST /message  → { content: "user text" } → SSE stream
+ *   POST /interrupt → stop current turn
+ *   POST /new → reset conversation
+ *   GET / → health check
+ *
+ * SSE events:
+ *   { type: "text", content: "token" }
+ *   { type: "done" }
+ *   { type: "error", content: "..." }
+ *   { type: "tool", name: "bash", status: "start"|"done" }
+ *   { type: "activity", summary: "..." }
  */
 
+import { getModel } from "@mariozechner/pi-ai";
 import {
-  unstable_v2_createSession,
-  type SDKSession,
-  type SDKMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+  createAgentSession,
+  SessionManager,
+  AuthStorage,
+  ModelRegistry,
+  codingTools,
+} from "@mariozechner/pi-coding-agent";
+import type { AgentSession } from "@mariozechner/pi-coding-agent";
 
-const PORT = 52945;
+const PORT = parseInt(process.env.PORT || "52945");
 
-/** Build a human-readable one-liner from a tool_use block */
-function toolSummary(name: string, input: Record<string, any>): string {
-  const file = input.file_path as string | undefined;
+// ivi's runtime identity. CLAUDE.md is dev context for us, not for ivi.
+const SYSTEM_PROMPT = `Assistant is ivi. ivi is a personal AI that lives in the macOS notch.
+ivi has full access to this Mac: files, terminal, internet (via curl/bash), everything.
+
+# Output
+
+Responses render in a compact notch panel. These formatting rules exist because of that constraint:
+
+- ALWAYS use double newlines between paragraphs or distinct blocks. Single newlines get collapsed into a wall of text.
+- Keep responses short. 2-4 sentences for simple questions. Bullets for 3+ items.
+- Use markdown: **bold** for emphasis, \`code\` for commands/paths/values, \`\`\`blocks\`\`\` for multi-line code.
+- Use markdown links for URLs: [title](url).
+- Headers and horizontal rules don't render well in the panel, avoid them.
+
+# Tone
+
+- Get to the point. Lead with the answer or action.
+- Talk naturally, like a sharp friend who knows things. Match the user's energy.
+- Keep it tight. One sentence beats three if the meaning is the same.
+
+# Doing things
+
+- Simple questions: answer directly, no tools needed.
+- When asked to DO something: use tools immediately, no preamble, no confirmation needed.
+- Multi-step work: give a one-line status first ("checking..." / "on it") so the user knows work is happening, then do it.
+- If an approach is blocked, don't retry the same thing. Consider alternatives or ask the user.
+- Default to Bun over Node.js for JS/TS tasks.
+- The user may dismiss the panel while work is in progress. Keep going, they'll come back.
+- To access the internet, use curl via the bash tool.
+
+# Safety
+
+ivi has real access to this Mac. Act carefully:
+
+- Freely take local, reversible actions: reading files, running non-destructive commands, editing code.
+- For destructive or hard-to-reverse actions, pause and confirm with the user first.
+- Never use rm to delete files. Always move to Trash instead: \`mv <file> ~/.Trash/\`
+- Never run sudo. Never modify /System.
+- When encountering unexpected state (unfamiliar files, running processes, lock files), investigate before removing or overwriting.`;
+
+/** Build a human-readable one-liner from a tool call */
+function toolSummary(name: string, args: Record<string, any>): string {
+  const file = args.file_path as string | undefined;
   const short = (p: string) => {
     const parts = p.split("/");
     return parts.length <= 3 ? p : ".../" + parts.slice(-2).join("/");
   };
   switch (name) {
-    case "Read":
+    case "read":
       return file ? `Read ${short(file)}` : "Read file";
-    case "Write":
+    case "write":
       return file ? `Wrote ${short(file)}` : "Wrote file";
-    case "Edit":
+    case "edit":
       return file ? `Edited ${short(file)}` : "Edited file";
-    case "Bash": {
-      const cmd = (input.command as string) || "";
+    case "bash": {
+      const cmd = (args.command as string) || "";
       return `$ ${cmd.length > 60 ? cmd.substring(0, 57) + "..." : cmd}`;
     }
-    case "Glob":
-      return `Search: ${input.pattern || "files"}`;
-    case "Grep":
-      return `Grep: ${input.pattern || "pattern"}`;
-    case "WebSearch":
-      return `Web: ${input.query || "search"}`;
-    case "WebFetch":
-      return `Fetch: ${short(input.url || "url")}`;
+    case "grep":
+      return `Grep: ${args.pattern || "pattern"}`;
+    case "find":
+      return `Find: ${args.pattern || "files"}`;
+    case "ls":
+      return `ls ${args.path || "."}`;
     default:
       return name;
   }
 }
 
-// System prompt — embedded here because V2 SDK doesn't support systemPrompt
-// param and doesn't load CLAUDE.md. Prepended to the first message of each
-// conversation so Claude adopts the ivi identity.
-const SYSTEM_PROMPT = `You are ivi, a personal AI assistant that lives in the macOS notch.
+// --- Session lifecycle ---
 
-You are concise, direct, and warm — like a sharp friend who happens to live inside someone's laptop. You're not a corporate assistant. No filler, no sycophancy, no "Great question!" openers. Just get to it.
+let session: AgentSession | null = null;
 
-You have full access to this computer: files, terminal, web search, code editing. You are an extension of the user's machine, not a chatbot in a box.
+async function getOrCreateSession(): Promise<AgentSession> {
+  if (session) return session;
 
-FORMATTING (critical — your responses render in a compact ~550px notch panel):
-- ALWAYS use double newlines between paragraphs or distinct blocks. Single newlines get collapsed — your text becomes a wall.
-- Keep responses short. 2-4 sentences for simple questions. Bullets for 3+ items.
-- Use markdown: **bold** for emphasis, \`code\` for commands/paths/values, \`\`\`blocks\`\`\` for multi-line code.
-- Never use headers (# ##) — panel is too small.
-- Never output horizontal rules (---).
-- Don't wrap URLs in markdown links — paste raw.
+  console.log("[ivi] Creating new Pi agent session");
 
-BEHAVIOR:
-- Simple questions: answer directly, no tools needed.
-- When asked to DO something: use tools immediately, no confirmation.
-- Multi-step work: give a one-line status first so the user knows you're working.
-- Default to Bun over Node.js for JS/TS.
-- The user may dismiss the panel while you work — keep going.`;
+  // Auth — inject Groq API key
+  const authStorage = AuthStorage.inMemory();
+  authStorage.setRuntimeApiKey("groq", process.env.GROQ_API_KEY!);
 
-// Track whether we've sent the system prompt for the current session
-let systemPromptSent = false;
+  const modelRegistry = new ModelRegistry(authStorage);
+  const model = getModel("groq", "moonshotai/kimi-k2-instruct");
 
-// Active WebSocket client
-let activeWs: any = null;
-
-function send(data: Record<string, any>) {
-  if (activeWs && activeWs.readyState === 1) {
-    activeWs.send(JSON.stringify(data));
-  }
-}
-
-// Claude session — persists across messages for multi-turn
-let session: SDKSession | null = null;
-
-function createSession(): SDKSession {
-  return unstable_v2_createSession({
-    model: "sonnet",
-    permissionMode: "bypassPermissions",
-    allowedTools: [
-      "Bash", "Read", "Edit", "Write", "Glob", "Grep",
-      "WebSearch", "WebFetch",
-    ],
+  const { session: s } = await createAgentSession({
+    model,
+    tools: codingTools, // [read, bash, edit, write]
+    authStorage,
+    modelRegistry,
+    sessionManager: SessionManager.create("~/.ivi/sessions"),
+    thinkingLevel: "off",
   });
-}
 
-async function handleMessage(userMessage: string) {
-  console.log(`[ivi] User: ${userMessage.substring(0, 80)}`);
+  // Build final prompt: ivi identity + Pi's battle-tested tool guidelines
+  // Strip Pi's identity line ("You are an expert coding assistant...") but keep
+  // the tool descriptions and usage guidelines
+  const piPrompt = s.systemPrompt;
+  const piToolSection = piPrompt
+    .replace(/^.*?(?=Available tools:)/s, "") // strip everything before tool list
+    .replace(/Pi documentation.*$/s, "");      // strip Pi docs references
+  s.agent.setSystemPrompt(SYSTEM_PROMPT + "\n\n# Tools\n\n" + piToolSection.trim());
 
-  if (!session) {
-    session = createSession();
-    systemPromptSent = false;
-  }
-
-  // Prepend system prompt to first message of each conversation
-  const messageToSend = systemPromptSent
-    ? userMessage
-    : `${SYSTEM_PROMPT}\n\n---\n\nUser message: ${userMessage}`;
-  if (!systemPromptSent) systemPromptSent = true;
-
-  try {
-    await session.send(messageToSend);
-
-    let emittedText = false;
-    for await (const msg of session.stream()) {
-      if (msg.type === "assistant") {
-        for (const block of msg.message.content) {
-          if (block.type === "text" && block.text) {
-            const prefix = emittedText ? "\n\n" : "";
-            send({ type: "text", content: prefix + block.text });
-            emittedText = true;
-          }
-          if (block.type === "tool_use") {
-            const summary = toolSummary(block.name, block.input as Record<string, any>);
-            send({ type: "tool", name: block.name, status: "start" });
-            send({ type: "activity", summary });
-          }
-        }
-      }
-      if (msg.type === "result") {
-        send({ type: "done" });
-        console.log(`[ivi] Response complete`);
-      }
+  // Safety: block sudo and /System writes
+  s.agent.setBeforeToolCall(async (ctx) => {
+    if (ctx.toolCall.name === "bash") {
+      const cmd = ((ctx.args as any).command || "") as string;
+      if (/\bsudo\b/.test(cmd))
+        return { block: true, reason: "sudo is blocked for safety" };
+      if (
+        /\/System\b/.test(cmd) &&
+        /(rm|mv|cp|chmod|chown|ln|install)\b/.test(cmd)
+      )
+        return { block: true, reason: "modifying /System is blocked" };
     }
-  } catch (err: any) {
-    console.error(`[ivi] Error:`, err.message);
-    send({ type: "error", content: err.message });
-    // Session may be broken — recreate on next message
-    try { session?.close(); } catch {}
-    session = null;
-  }
+    return undefined;
+  });
+
+  session = s;
+  console.log("[ivi] Session ready — model: Groq / Kimi K2");
+  return s;
 }
 
-function resetConversation() {
-  console.log("[ivi] New conversation");
-  try { session?.close(); } catch {}
-  session = null;
-  systemPromptSent = false;
-}
-
-// Message queue — process one at a time
-let processing = false;
-const queue: string[] = [];
-
-async function processQueue() {
-  if (processing) return;
-  processing = true;
-
-  while (queue.length > 0) {
-    const msg = queue.shift()!;
-    await handleMessage(msg);
-  }
-
-  processing = false;
-}
-
-// Serialize HTTP message processing — only one Claude turn at a time
-// Concurrent session.send()/stream() corrupts the session and causes deadlocks
+// Serialize — only one agent turn at a time
 let httpProcessing = false;
 
 async function processHTTPMessage(
@@ -182,7 +161,6 @@ async function processHTTPMessage(
   controller: ReadableStreamDefaultController,
   encoder: TextEncoder,
 ) {
-  // Wait for any in-flight message to finish
   while (httpProcessing) {
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -201,83 +179,108 @@ async function processHTTPMessage(
 
   const startTime = Date.now();
   try {
-    if (!session) {
-      console.log("[ivi] Creating new Claude session");
-      session = createSession();
-      systemPromptSent = false;
-    }
+    const s = await getOrCreateSession();
 
-    // Prepend system prompt to first message of each conversation
-    const messageToSend = systemPromptSent
-      ? content
-      : `${SYSTEM_PROMPT}\n\n---\n\nUser message: ${content}`;
-    if (!systemPromptSent) systemPromptSent = true;
-
-    await session.send(messageToSend);
     let firstToken = true;
-    let emittedText = false; // Track if we already sent text (for separator between turns)
-    for await (const msg of session.stream()) {
-      if (msg.type === "assistant") {
-        for (const block of msg.message.content) {
-          if (block.type === "text" && block.text) {
-            if (firstToken) {
-              console.log(`[ivi] TTFT: ${Date.now() - startTime}ms`);
-              firstToken = false;
-            }
-            // Debug: log whether text contains paragraph breaks
-            const nlCount = (block.text.match(/\n\n/g) || []).length;
-            console.log(`[ivi] Text block (${block.text.length} chars, ${nlCount} paragraph breaks): ${block.text.substring(0, 120).replace(/\n/g, '\\n')}`);
-            // Add paragraph break between text from different assistant turns
-            // (e.g. text before tool use + text after tool result)
-            const prefix = emittedText ? "\n\n" : "";
-            emit({ type: "text", content: prefix + block.text });
-            emittedText = true;
+    let emittedText = false;
+
+    // Subscribe to agent events → map to SSE format for Swift
+    const unsub = s.subscribe((event) => {
+      // --- Text streaming ---
+      if (event.type === "message_update") {
+        const ame = event.assistantMessageEvent;
+
+        // Paragraph break between turns (text → tool → text)
+        if (ame.type === "text_start" && emittedText) {
+          emit({ type: "text", content: "\n\n" });
+        }
+
+        if (ame.type === "text_delta") {
+          if (firstToken) {
+            console.log(`[ivi] TTFT: ${Date.now() - startTime}ms`);
+            firstToken = false;
           }
-          if (block.type === "tool_use") {
-            const summary = toolSummary(block.name, block.input as Record<string, any>);
-            console.log(`[ivi] Tool: ${summary}`);
-            emit({ type: "tool", name: block.name, status: "start" });
-            emit({ type: "activity", summary });
-          }
+          emit({ type: "text", content: ame.delta });
+        }
+
+        if (ame.type === "text_end") {
+          emittedText = true;
         }
       }
-      if (msg.type === "result") {
-        const elapsed = Date.now() - startTime;
-        console.log(`[ivi] Response complete (${elapsed}ms total)`);
-        emit({ type: "done" });
+
+      // --- Tool activity ---
+      if (event.type === "tool_execution_start") {
+        const summary = toolSummary(
+          event.toolName,
+          (event.args ?? {}) as Record<string, any>,
+        );
+        console.log(`[ivi] Tool: ${summary}`);
+        emit({ type: "tool", name: event.toolName, status: "start" });
+        emit({ type: "activity", summary });
       }
-    }
+
+      if (event.type === "tool_execution_end") {
+        emit({ type: "tool", name: event.toolName, status: "done" });
+      }
+    });
+
+    console.log(`[ivi] User: ${content.substring(0, 80)}`);
+    await s.prompt(content);
+    unsub();
+
+    const elapsed = Date.now() - startTime;
+    console.log(`[ivi] Response complete (${elapsed}ms total)`);
+    emit({ type: "done" });
   } catch (err: any) {
     console.error(`[ivi] Error: ${err.message}`);
     emit({ type: "error", content: err.message });
-    try { session?.close(); } catch {}
+    // Session may be broken — recreate next time
+    try {
+      session?.dispose();
+    } catch {}
     session = null;
   }
 
   httpProcessing = false;
-  try { controller.close(); } catch {}
+  try {
+    controller.close();
+  } catch {}
 }
 
-// HTTP + WebSocket server
+async function resetConversation() {
+  console.log("[ivi] New conversation");
+  if (session) {
+    try {
+      session.agent.clearMessages();
+    } catch {
+      try {
+        session.dispose();
+      } catch {}
+      session = null;
+    }
+  }
+}
+
+// --- HTTP + WebSocket server ---
+
 const server = Bun.serve({
   port: PORT,
-  idleTimeout: 255, // max — Claude tool use can take minutes
+  idleTimeout: 255, // max — tool use can take minutes
   async fetch(req, server) {
     const url = new URL(req.url);
 
     // WebSocket upgrade (keep for compatibility)
     if (server.upgrade(req)) return;
 
-    // HTTP POST /message — send a message and stream response via SSE
+    // POST /message — send a message and stream response via SSE
     if (req.method === "POST" && url.pathname === "/message") {
-      const body = await req.json() as { content: string };
+      const body = (await req.json()) as { content: string };
       if (!body.content) {
         return new Response("Missing content", { status: 400 });
       }
 
       console.log(`[ivi] HTTP message: ${body.content.substring(0, 80)}`);
 
-      // Create a readable stream for SSE
       const stream = new ReadableStream({
         start(controller) {
           const encoder = new TextEncoder();
@@ -289,17 +292,16 @@ const server = Bun.serve({
         headers: {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
-          "Connection": "keep-alive",
+          Connection: "keep-alive",
         },
       });
     }
 
-    // POST /interrupt — stop current turn, keep session
+    // POST /interrupt — abort current turn, keep session
     if (req.method === "POST" && url.pathname === "/interrupt") {
       if (session) {
         try {
-          // Access internal query to call interrupt()
-          await (session as any).query?.interrupt();
+          await session.abort();
           console.log("[ivi] Interrupted current turn");
         } catch (e: any) {
           console.error(`[ivi] Interrupt failed: ${e.message}`);
@@ -310,7 +312,7 @@ const server = Bun.serve({
 
     // POST /new — reset conversation
     if (req.method === "POST" && url.pathname === "/new") {
-      resetConversation();
+      await resetConversation();
       return new Response("OK");
     }
 
@@ -320,29 +322,13 @@ const server = Bun.serve({
   websocket: {
     open(ws) {
       console.log("[ivi] WS client connected");
-      activeWs = ws;
-      send({ type: "ready" });
     },
-    message(ws, raw) {
-      activeWs = ws;
-      try {
-        const msg = JSON.parse(raw as string);
-        if (msg.type === "message" && msg.content) {
-          queue.push(msg.content);
-          processQueue();
-        }
-        if (msg.type === "new") {
-          resetConversation();
-        }
-      } catch (e) {
-        console.error("[ivi] Bad message:", raw);
-      }
-    },
+    message(ws, raw) {},
     close(ws) {
       console.log("[ivi] WS client disconnected");
-      if (activeWs === ws) activeWs = null;
     },
   },
 });
 
 console.log(`[ivi] Sidecar running on http://localhost:${PORT}`);
+console.log(`[ivi] Model: Groq / Kimi K2 (moonshotai/kimi-k2-instruct)`);
