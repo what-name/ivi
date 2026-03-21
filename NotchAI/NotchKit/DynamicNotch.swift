@@ -238,7 +238,7 @@ private extension DynamicNotch {
 
         let size = NSSize(
             width: screen.frame.width / 2,
-            height: screen.frame.height / 2
+            height: screen.frame.height * 0.75
         )
         let origin = NSPoint(
             x: screen.frame.midX - (size.width / 2),
