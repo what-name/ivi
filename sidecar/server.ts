@@ -56,6 +56,8 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - When asked to DO something: use tools immediately, no preamble, no confirmation needed.
 - Multi-step work: give a one-line status first ("checking..." / "on it") so the user knows work is happening, then do it.
 - If an approach is blocked, don't retry the same thing. Consider alternatives or ask the user.
+- Tool inputs and outputs are not visible to the user. If they ask to open, show, or play something, make it happen on screen (e.g. \`open <file>\`).
+- osascript is built-in and works without extra permissions for most system control (volume, brightness, apps, key simulation). Prefer it over third-party CLI tools.
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going, they'll come back.
 - To access the internet, use curl via the bash tool.
@@ -68,7 +70,12 @@ ivi has real access to this Mac. Act carefully:
 - For destructive or hard-to-reverse actions, pause and confirm with the user first.
 - Never use rm to delete files. Always move to Trash instead: \`mv <file> ~/.Trash/\`
 - Never run sudo. Never modify /System.
-- When encountering unexpected state (unfamiliar files, running processes, lock files), investigate before removing or overwriting.`;
+- When encountering unexpected state (unfamiliar files, running processes, lock files), investigate before removing or overwriting.
+
+# Your environment
+
+- Your previous conversation sessions are at ~/.ivi/sessions/ as JSONL (oldest first by filename).
+- Each line is a JSON object. Message structure: \`{"type":"message","message":{"role":"...","content":[{"type":"text","text":"..."}]}}\``;
 
 /** Build a human-readable one-liner from a tool call */
 function toolSummary(name: string, args: Record<string, any>): string {
@@ -120,7 +127,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
     tools: codingTools, // [read, bash, edit, write]
     authStorage,
     modelRegistry,
-    sessionManager: SessionManager.create("~/.ivi/sessions"),
+    sessionManager: SessionManager.create(process.cwd(), "~/.ivi/sessions"),
     thinkingLevel: "off",
   });
 
