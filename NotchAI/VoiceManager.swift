@@ -99,10 +99,17 @@ final class VoiceManager: ObservableObject {
         }
         audioBuffers = []
 
-        // Check if audio is basically silence — skip transcription if so
-        if audioIsSilent(merged) {
-            log.info("Audio is silence — skipping transcription (accidental hold)")
-            return nil
+        let duration = Float(merged.frameLength) / Float(merged.format.sampleRate)
+        let rms = rmsLevel(merged)
+        log.info("Audio: \(String(format: "%.2f", duration))s, RMS: \(String(format: "%.4f", rms))")
+
+        // Parakeet requires ≥1s of audio. Pad short recordings with silence.
+        let audioToTranscribe: AVAudioPCMBuffer
+        if duration < 1.0 {
+            log.info("Padding audio from \(String(format: "%.2f", duration))s to 1.0s")
+            audioToTranscribe = padToMinimumDuration(merged, minSeconds: 1.0) ?? merged
+        } else {
+            audioToTranscribe = merged
         }
 
         // Transcribe
@@ -110,7 +117,7 @@ final class VoiceManager: ObservableObject {
         let startTime = CFAbsoluteTimeGetCurrent()
 
         do {
-            let result = try await asr.transcribe(merged, source: .microphone)
+            let result = try await asr.transcribe(audioToTranscribe, source: .microphone)
             let elapsed = (CFAbsoluteTimeGetCurrent() - startTime) * 1000
             isTranscribing = false
 
@@ -127,20 +134,43 @@ final class VoiceManager: ObservableObject {
 
     // MARK: - Audio Analysis
 
-    /// Check if audio buffer is essentially silence (RMS below threshold).
-    /// Catches accidental holds where user didn't actually speak.
-    private func audioIsSilent(_ buffer: AVAudioPCMBuffer, threshold: Float = 0.01) -> Bool {
-        guard let channelData = buffer.floatChannelData?[0] else { return true }
+    /// Compute RMS level of audio buffer (for diagnostics).
+    private func rmsLevel(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
         let count = Int(buffer.frameLength)
-        guard count > 0 else { return true }
+        guard count > 0 else { return 0 }
 
         var sum: Float = 0
         for i in 0..<count {
             let s = channelData[i]
             sum += s * s
         }
-        let rms = sqrt(sum / Float(count))
-        return rms < threshold
+        return sqrt(sum / Float(count))
+    }
+
+    // MARK: - Audio Padding
+
+    /// Pad buffer with trailing silence to meet Parakeet's minimum duration.
+    private func padToMinimumDuration(_ buffer: AVAudioPCMBuffer, minSeconds: Float) -> AVAudioPCMBuffer? {
+        let sampleRate = Float(buffer.format.sampleRate)
+        let minFrames = AVAudioFrameCount(minSeconds * sampleRate)
+        guard buffer.frameLength < minFrames else { return buffer }
+
+        guard let padded = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: minFrames) else {
+            return nil
+        }
+
+        // Copy original audio
+        if let src = buffer.floatChannelData, let dst = padded.floatChannelData {
+            for ch in 0..<Int(buffer.format.channelCount) {
+                dst[ch].update(from: src[ch], count: Int(buffer.frameLength))
+                // Zero-fill the rest (silence)
+                dst[ch].advanced(by: Int(buffer.frameLength))
+                    .update(repeating: 0, count: Int(minFrames - buffer.frameLength))
+            }
+        }
+        padded.frameLength = minFrames
+        return padded
     }
 
     // MARK: - Audio Buffer Merging
