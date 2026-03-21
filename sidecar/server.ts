@@ -27,6 +27,7 @@ import {
   codingTools,
 } from "@mariozechner/pi-coding-agent";
 import type { AgentSession } from "@mariozechner/pi-coding-agent";
+import { webSearchTool } from "./search-tool";
 
 const PORT = parseInt(process.env.PORT || "52945");
 
@@ -60,7 +61,7 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - osascript is built-in and works without extra permissions for most system control (volume, brightness, apps, key simulation). Prefer it over third-party CLI tools.
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going, they'll come back.
-- To access the internet, use curl via the bash tool.
+- To look things up online, use the web_search tool. For real-time data (prices, weather, time, scores), prefer curl to a free API instead — search results are stale for those.
 
 # Safety
 
@@ -97,6 +98,8 @@ function toolSummary(name: string, args: Record<string, any>): string {
     }
     case "grep":
       return `Grep: ${args.pattern || "pattern"}`;
+    case "web_search":
+      return `Searching: ${(args.query as string)?.substring(0, 50) || "web"}`;
     case "find":
       return `Find: ${args.pattern || "files"}`;
     case "ls":
@@ -125,6 +128,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
+    customTools: [webSearchTool],
     authStorage,
     modelRegistry,
     sessionManager: SessionManager.create(process.cwd(), "~/.ivi/sessions"),
