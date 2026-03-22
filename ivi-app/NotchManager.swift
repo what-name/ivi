@@ -50,13 +50,13 @@ final class NotchManager: ObservableObject {
         setupDoneObserver()
     }
 
-    /// Watch for Claude finishing while in compact mode → update indicator
+    /// Watch for ivi finishing while in compact mode → update indicator
     private func setupDoneObserver() {
         doneObserver = NotchState.shared.$isStreaming
             .combineLatest(NotchState.shared.$isLoading)
             .sink { [weak self] isStreaming, isLoading in
                 guard let self, self.isCompact, !isStreaming, !isLoading else { return }
-                // Claude finished while compact — keep showing the checkmark
+                // ivi finished while compact — keep showing the checkmark
                 // User dismisses manually via Option+Space or Escape
             }
     }
@@ -138,7 +138,7 @@ final class NotchManager: ObservableObject {
         isTransitioning = true
         isVisible = false
 
-        // If Claude is still working, go to compact mode instead of hiding
+        // If ivi is still working, go to compact mode instead of hiding
         if NotchState.shared.isStreaming || NotchState.shared.isLoading {
             isCompact = true
             Task {
@@ -192,12 +192,12 @@ final class NotchManager: ObservableObject {
         }
     }
 
-    /// Interrupt Claude and dismiss — for explicit Escape "stop" action
+    /// Interrupt ivi and dismiss — for explicit Escape "stop" action
     func interruptAndHide() {
         if isCompact {
             // Escape while compact = interrupt + hide compact
             if NotchState.shared.isStreaming || NotchState.shared.isLoading {
-                ClaudeService.shared.interrupt()
+                SidecarService.shared.interrupt()
                 NotchState.shared.clearStreaming()
             }
             hideCompact()
@@ -205,7 +205,7 @@ final class NotchManager: ObservableObject {
         }
 
         if NotchState.shared.isStreaming || NotchState.shared.isLoading {
-            ClaudeService.shared.interrupt()
+            SidecarService.shared.interrupt()
             NotchState.shared.clearStreaming()
         }
         guard isVisible else { return }

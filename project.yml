@@ -1,4 +1,4 @@
-name: NotchAI
+name: ivi
 options:
   bundleIdPrefix: com.cortex
   deploymentTarget:
@@ -10,14 +10,15 @@ packages:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
 targets:
-  NotchAI:
+  ivi:
     type: application
     platform: macOS
-    sources: [NotchAI]
+    sources: [ivi-app]
     settings:
       base:
-        INFOPLIST_FILE: NotchAI/Info.plist
-        PRODUCT_BUNDLE_IDENTIFIER: com.cortex.notchai
+        INFOPLIST_FILE: ivi-app/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.cortex.ivi
+        PRODUCT_NAME: ivi
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
@@ -28,4 +29,4 @@ targets:
     dependencies:
       - package: FluidAudio
     entitlements:
-      path: NotchAI/NotchAI.entitlements
+      path: ivi-app/ivi.entitlements

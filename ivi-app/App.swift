@@ -3,10 +3,10 @@ import Carbon
 import os
 import SwiftUI
 
-private let logger = Logger(subsystem: "com.cortex.notchai", category: "App")
+private let logger = Logger(subsystem: "com.cortex.ivi", category: "App")
 
 @main
-struct NotchAIApp: App {
+struct iviApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
@@ -31,7 +31,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar icon
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "NotchAI")
+            button.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "ivi")
         }
 
         let menu = NSMenu()
@@ -122,7 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Poll for port to be open, then mark sidecar as connected
             waitForPort(52945, attempts: 20, interval: 0.5) {
                 logger.info("Port 52945 is open — sidecar ready")
-                ClaudeService.shared.connect()
+                SidecarService.shared.connect()
             }
         } catch {
             logger.error("Failed to launch sidecar: \(error)")
@@ -319,8 +319,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.isVoiceRecording = true
                 logger.info("Hold detected — starting voice recording")
                 NotchManager.shared.show()
-                // Interrupt Claude if responding — user is about to speak
-                ClaudeService.shared.interrupt()
+                // Interrupt ivi if responding — user is about to speak
+                SidecarService.shared.interrupt()
                 NotchState.shared.clearStreaming()
                 VoiceManager.shared.startRecording()
                 NotchState.shared.isRecording = true

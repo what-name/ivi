@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let log = Logger(subsystem: "com.cortex.notchai", category: "Claude")
+private let log = Logger(subsystem: "com.cortex.ivi", category: "Sidecar")
 
 /// File-based logging
 private let iviLogFile: URL = {
@@ -25,8 +25,8 @@ private func iviLog(_ message: String) {
 /// (URLSessionWebSocketTask deadlocks inside DynamicNotchKit's NSPanel context,
 ///  so we use plain HTTP instead)
 @MainActor
-final class ClaudeService: ObservableObject {
-    static let shared = ClaudeService()
+final class SidecarService: ObservableObject {
+    static let shared = SidecarService()
 
     private let sidecarBase = URL(string: "http://localhost:52945")!
     @Published var isConnected = false
@@ -41,7 +41,7 @@ final class ClaudeService: ObservableObject {
     private var currentTask: Task<Void, Never>?
 
     private init() {
-        iviLog("ClaudeService initialized (HTTP mode)")
+        iviLog("SidecarService initialized (HTTP mode)")
     }
 
     /// Check if sidecar is reachable
@@ -80,7 +80,7 @@ final class ClaudeService: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 600 // 10 min — Claude multi-tool tasks can be long
+        request.timeoutInterval = 600 // 10 min — ivi multi-tool tasks can be long
 
         let body = try? JSONSerialization.data(withJSONObject: ["content": content])
         request.httpBody = body
@@ -168,7 +168,7 @@ final class ClaudeService: ObservableObject {
         }
     }
 
-    /// Interrupt current turn — stops Claude mid-response but keeps session alive
+    /// Interrupt current turn — stops ivi mid-response but keeps session alive
     func interrupt() {
         iviLog("INTERRUPT")
         let url = sidecarBase.appendingPathComponent("interrupt")

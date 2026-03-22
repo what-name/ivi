@@ -27,14 +27,14 @@ class NotchState: ObservableObject {
 
     var hasMessages: Bool { !messages.isEmpty || isStreaming }
 
-    private var claude: ClaudeService { ClaudeService.shared }
+    private var sidecar: SidecarService { SidecarService.shared }
 
     private init() {
-        setupClaudeCallbacks()
+        setupSidecarCallbacks()
     }
 
-    private func setupClaudeCallbacks() {
-        claude.onToken = { [weak self] token in
+    private func setupSidecarCallbacks() {
+        sidecar.onToken = { [weak self] token in
             Task { @MainActor in
                 guard let self else { return }
                 // Text arriving means any running tool just finished
@@ -44,7 +44,7 @@ class NotchState: ObservableObject {
             }
         }
 
-        claude.onDone = { [weak self] in
+        sidecar.onDone = { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.flushPendingActivities()
@@ -65,7 +65,7 @@ class NotchState: ObservableObject {
             }
         }
 
-        claude.onError = { [weak self] error in
+        sidecar.onError = { [weak self] error in
             Task { @MainActor in
                 guard let self else { return }
                 self.messages.append(Message(role: "assistant", content: "Error: \(error)"))
@@ -76,7 +76,7 @@ class NotchState: ObservableObject {
             }
         }
 
-        claude.onTool = { [weak self] name, status in
+        sidecar.onTool = { [weak self] name, status in
             Task { @MainActor in
                 if status == "start" {
                     self?.activeTool = name
@@ -86,7 +86,7 @@ class NotchState: ObservableObject {
             }
         }
 
-        claude.onActivity = { [weak self] summary in
+        sidecar.onActivity = { [weak self] summary in
             Task { @MainActor in
                 guard let self else { return }
                 // Show the rich summary as the live cyan indicator
@@ -140,7 +140,7 @@ class NotchState: ObservableObject {
         activeTool = nil
         activitySummaries = []
         pendingActivities = []
-        claude.newConversation()
+        sidecar.newConversation()
     }
 
     func submit() {
@@ -160,7 +160,7 @@ class NotchState: ObservableObject {
         isStreaming = true
         streamingText = ""
 
-        // Send via Claude sidecar
-        claude.sendMessage(query)
+        // Send via sidecar
+        sidecar.sendMessage(query)
     }
 }

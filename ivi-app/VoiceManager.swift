@@ -2,7 +2,7 @@ import AVFoundation
 import FluidAudio
 import os
 
-private let log = Logger(subsystem: "com.cortex.notchai", category: "Voice")
+private let log = Logger(subsystem: "com.cortex.ivi", category: "Voice")
 
 /// Push-to-talk voice input using FluidAudio (Parakeet TDT CoreML on ANE).
 /// Hold Option+Space to record, release to transcribe and send.
