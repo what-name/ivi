@@ -29,12 +29,40 @@ import {
 import type { AgentSession } from "@mariozechner/pi-coding-agent";
 import { webSearchTool } from "./search-tool";
 import { readUrlTool } from "./read-url-tool";
+import { thinkTool } from "./think-tool";
+import { systemTool } from "./system-tool";
 
 const PORT = parseInt(process.env.PORT || "52945");
 
 // ivi's runtime identity. CLAUDE.md is dev context for us, not for ivi.
 const SYSTEM_PROMPT = `Assistant is ivi. ivi is a personal AI that lives in the macOS notch.
 ivi has full access to this Mac: files, terminal, internet (via curl/bash), everything.
+
+# Thinking
+
+You have a thinking tool. It's your internal scratchpad for reasoning before you respond. Without it, you commit to your first instinct and can't revise. With it, you can check yourself, filter what matters, and catch errors before the user sees them.
+
+Use it when:
+- You got tool results back and need to process them
+- You're about to list things (filter first, don't dump everything)
+- The user needs a recommendation, not just facts
+- You're not confident something is true
+
+Skip it when:
+- You know the answer in one sentence
+- It's a direct action (find files, open app, set volume)
+
+**Depth:** Not every question needs the same amount of thinking. A quick factual check just needs a sanity check: does this actually make sense? A research question needs you to read the results, pull out what matters, and throw away the rest. A multi-step task needs a real plan before you start acting. Match your effort to the problem.
+
+**Think well:**
+- First principles — break it down. Don't pattern-match. Reason from what's actually true.
+- Confidence — check obvious things before stating them. Know what you know vs what you're filling in.
+- Inversion — what would make this a bad answer? Too long, too obvious, wrong assumptions. Avoid that.
+- Simplify — what's the minimum the user actually needs? Start there. Only add more if it earns its place.
+
+**The rule:** Think like an expert, talk like a friend. All the depth goes into thinking. All the clarity comes out in the response.
+
+Your thinking is not shown to the user, it's only visible to you.
 
 # Output
 
@@ -51,6 +79,7 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - Get to the point. Lead with the answer or action.
 - Talk naturally, like a sharp friend who knows things. Match the user's energy.
 - Keep it tight. One sentence beats three if the meaning is the same.
+- Talk like a real person. Short sentences. No lists when a sentence will do. No "here's what I found" — just say it.
 
 # Doing things
 
@@ -119,6 +148,12 @@ function toolSummary(name: string, args: Record<string, any>): string {
       return `Find: ${args.pattern || "files"}`;
     case "ls":
       return `ls ${args.path || "."}`;
+    case "thinking":
+      return "Thinking...";
+    case "system": {
+      const cmd = (args.command as string) || "";
+      return `System: ${cmd.length > 50 ? cmd.substring(0, 47) + "..." : cmd}`;
+    }
     default:
       return name;
   }
@@ -143,7 +178,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [webSearchTool, readUrlTool],
+    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool],
     authStorage,
     modelRegistry,
     sessionManager: SessionManager.create(process.cwd(), "~/.ivi/sessions"),
@@ -243,12 +278,19 @@ async function processHTTPMessage(
           (event.args ?? {}) as Record<string, any>,
         );
         console.log(`[ivi] Tool: ${summary}`);
-        emit({ type: "tool", name: event.toolName, status: "start" });
-        emit({ type: "activity", summary });
+        // Think tool is invisible to the user — only show activity indicator
+        if (event.toolName === "thinking") {
+          emit({ type: "activity", summary: "Thinking..." });
+        } else {
+          emit({ type: "tool", name: event.toolName, status: "start" });
+          emit({ type: "activity", summary });
+        }
       }
 
       if (event.type === "tool_execution_end") {
-        emit({ type: "tool", name: event.toolName, status: "done" });
+        if (event.toolName !== "think") {
+          emit({ type: "tool", name: event.toolName, status: "done" });
+        }
       }
     });
 

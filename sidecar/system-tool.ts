@@ -1,0 +1,139 @@
+/**
+ * ivi system control tool — native Mac control via ivi-system CLI
+ *
+ * Spawns the ivi-system Swift binary with the given command string.
+ * The binary is bundled in the app or found in the dev build directory.
+ *
+ * Output is plain text, designed for LLM consumption.
+ * Errors go to stderr with actionable messages the LLM can act on.
+ */
+
+import { Type } from "@sinclair/typebox";
+import type { ToolDefinition } from "@mariozechner/pi-coding-agent";
+import { resolve, dirname } from "path";
+import { existsSync } from "fs";
+
+// Resolve ivi-system binary path once at import time
+function findBinary(): string {
+  const candidates = [
+    // Dev: relative to sidecar directory
+    resolve(dirname(import.meta.path), "../ivi-system/.build/release/ivi-system"),
+    resolve(dirname(import.meta.path), "../ivi-system/.build/debug/ivi-system"),
+    // Production: bundled in .app
+    resolve(dirname(import.meta.path), "../tools/ivi-system"),
+    // Xcode DerivedData: the app bundle's Resources
+    resolve(dirname(import.meta.path), "../../Contents/Resources/tools/ivi-system"),
+  ];
+
+  for (const path of candidates) {
+    if (existsSync(path)) {
+      console.log(`[ivi-system] Found binary: ${path}`);
+      return path;
+    }
+  }
+
+  console.warn(`[ivi-system] Binary not found, searched: ${candidates.join(", ")}`);
+  return candidates[0]; // will fail at runtime with a clear error
+}
+
+const BINARY_PATH = findBinary();
+
+const SystemParams = Type.Object({
+  command: Type.String({
+    description: `The ivi-system command to run. Available commands:
+
+AUDIO:
+  audio get — current volume, muted state, output device, input device
+  audio set <0-100> — set output volume
+  audio mute — toggle mute on/off
+  audio devices — list all audio devices with types and which is default
+  audio output "<name>" — switch default output device (partial name match)
+  audio input "<name>" — switch default input device (partial name match)
+  audio input-volume get — get microphone volume
+  audio input-volume set <0-100> — set microphone volume
+
+SYSTEM:
+  system-info — macOS version, CPU, cores, RAM used, disk free, battery level + health + cycles, display resolutions, uptime, thermal state, hostname, IP, top processes by CPU`,
+  }),
+});
+
+export const systemTool: ToolDefinition<typeof SystemParams> = {
+  name: "system",
+  label: "System Control",
+  description:
+    "Native Mac control: audio (volume, devices, mute), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
+  promptSnippet: `system: Native Mac control via ivi-system CLI. Use this instead of osascript when possible.
+
+Audio commands:
+  system({command: "audio get"}) → volume, muted, output/input device
+  system({command: "audio set 50"}) → set output volume to 50%
+  system({command: "audio mute"}) → toggle mute
+  system({command: "audio devices"}) → list all audio devices
+  system({command: 'audio output "AirPods"'}) → switch output (partial name match)
+  system({command: 'audio input "MacBook"'}) → switch input (partial name match)
+  system({command: "audio input-volume get"}) → microphone volume
+  system({command: "audio input-volume set 75"}) → set mic volume
+
+System info:
+  system({command: "system-info"}) → full system snapshot: macOS version, CPU, RAM, disk, battery health, displays, uptime, thermal, top processes
+
+Notes:
+- Audio commands need no permissions, work instantly.
+- RAM usage above 80% is normal on macOS (aggressive caching). Only flag if thermal is serious/critical or user asks why things are slow.
+- Top process CPU percentages are per-core (100% = one core). Total capacity shown in output.`,
+  parameters: SystemParams,
+  async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
+    const command = params.command.trim();
+    // Split on spaces but respect quoted strings
+    const args = command.match(/(?:[^\s"]+|"[^"]*")/g)?.map(s => s.replace(/^"|"$/g, "")) || [];
+
+    console.log(`[ivi-system] Running: ${command}`);
+    const startTime = Date.now();
+
+    try {
+      const proc = Bun.spawn([BINARY_PATH, ...args], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+
+      const [stdout, stderr] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ]);
+
+      const exitCode = await proc.exited;
+      const elapsed = Date.now() - startTime;
+      console.log(`[ivi-system] Done in ${elapsed}ms (exit ${exitCode})`);
+
+      if (exitCode !== 0) {
+        const errorMsg = stderr.trim() || stdout.trim() || `Command failed with exit code ${exitCode}`;
+        return {
+          content: [{ type: "text" as const, text: errorMsg }],
+          details: undefined,
+        };
+      }
+
+      return {
+        content: [{ type: "text" as const, text: stdout.trim() }],
+        details: undefined,
+      };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      if (msg.includes("ENOENT") || msg.includes("No such file")) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error: ivi-system binary not found at ${BINARY_PATH}. Run 'cd ivi-system && swift build -c release' to build it.`,
+            },
+          ],
+          details: undefined,
+        };
+      }
+      return {
+        content: [{ type: "text" as const, text: `Error: ${msg}` }],
+        details: undefined,
+      };
+    }
+  },
+};
