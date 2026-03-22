@@ -170,6 +170,8 @@ async function getOrCreateSession(): Promise<AgentSession> {
         /(rm|mv|cp|chmod|chown|ln|install)\b/.test(cmd)
       )
         return { block: true, reason: "modifying /System is blocked" };
+      if (/\brm\b/.test(cmd))
+        return { block: true, reason: "rm is blocked. Use mv <file> ~/.Trash/ instead" };
     }
     return undefined;
   });
