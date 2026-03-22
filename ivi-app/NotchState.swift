@@ -38,8 +38,12 @@ class NotchState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 // Text arriving means any running tool just finished
-                self.flushPendingActivities()
+                let toolJustFinished = self.flushPendingActivities()
                 self.activeTool = nil
+                // Inject paragraph break when text resumes after a tool call
+                if toolJustFinished && !self.streamingText.isEmpty && !self.streamingText.hasSuffix("\n") {
+                    self.streamingText += "\n\n"
+                }
                 self.streamingText += token
             }
         }
@@ -99,12 +103,16 @@ class NotchState: ObservableObject {
         // NOTE: Do NOT connect here — AppDelegate connects after sidecar is running
     }
 
-    /// Move buffered activities into the visible list
-    private func flushPendingActivities() {
+    /// Move buffered activities into the visible list.
+    /// Returns true if activities were actually flushed (a tool just finished).
+    @discardableResult
+    private func flushPendingActivities() -> Bool {
         if !pendingActivities.isEmpty {
             activitySummaries.append(contentsOf: pendingActivities)
             pendingActivities.removeAll()
+            return true
         }
+        return false
     }
 
     func reset() {

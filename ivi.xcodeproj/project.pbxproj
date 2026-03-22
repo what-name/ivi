@@ -31,6 +31,7 @@
 		DE5811A254997D247D766F83 /* BlurModifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73D81737775D3A93A0DD464 /* BlurModifier.swift */; };
 		E2063BF104FB285496B2456A /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CC8AF7940B5CF715A07DE63 /* App.swift */; };
 		E3823AE7C9884240D280EA8E /* NotchGlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDCD3950E2CF0B5DD78CADA /* NotchGlow.swift */; };
+		E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -39,6 +40,7 @@
 		1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchManager.swift; sourceTree = "<group>"; };
 		2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceManager.swift; sourceTree = "<group>"; };
 		2E404342CB16B438491CB798 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
+		3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectableMarkdown.swift; sourceTree = "<group>"; };
 		5E580CFFF1DF3537B702113D /* DynamicNotchControllable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotchControllable.swift; sourceTree = "<group>"; };
 		5F6AD29B8E117B1936AE79F5 /* ivi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ivi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		61C0416B26DD1E33C5CF7573 /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
@@ -123,6 +125,7 @@
 				1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */,
 				08A36697CB43483BFF79C013 /* NotchState.swift */,
 				D144AC48C4CBCC8C6787986A /* NotchViews.swift */,
+				3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */,
 				70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */,
 				2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */,
 				6B3C3E72C8206CDC18C65894 /* NotchKit */,
@@ -214,6 +217,7 @@
 				BEC8993B542E45535513E17A /* NotchState.swift in Sources */,
 				4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */,
 				424B064F37F97195790D4B02 /* NotchViews.swift in Sources */,
+				E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */,
 				9620655004D37A4BBCB05A01 /* SidecarService.swift in Sources */,
 				DADCC88007132BFC45AF248F /* VisualEffectView.swift in Sources */,
 				CD46CABEA2B4A0DA490039E4 /* VoiceManager.swift in Sources */,
