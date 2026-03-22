@@ -28,6 +28,7 @@ import {
 } from "@mariozechner/pi-coding-agent";
 import type { AgentSession } from "@mariozechner/pi-coding-agent";
 import { webSearchTool } from "./search-tool";
+import { readUrlTool } from "./read-url-tool";
 
 const PORT = parseInt(process.env.PORT || "52945");
 
@@ -61,7 +62,19 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - osascript is built-in and works without extra permissions for most system control (volume, brightness, apps, key simulation). Prefer it over third-party CLI tools.
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going, they'll come back.
-- To look things up online, use the web_search tool. For real-time data (prices, weather, time, scores), prefer curl to a free API instead — search results are stale for those.
+
+# Web access
+
+If you already know the answer confidently, just answer — no need to search. Use the internet when you're unsure, the topic is recent, or accuracy matters more than speed.
+
+- **web_search** — You need to FIND something. You don't have a URL. Takes a natural language query, returns search results with page snippets. Use for general questions, news, "what is X", "how do I Y".
+
+- **read_url** — You HAVE a URL and want to read the page content. Returns clean markdown. Has a \`method\` parameter:
+  - Default (\`method: "markdown"\`) uses Cloudflare markdown.new — cleaner output, less navigation junk.
+  - If the content comes back empty, broken, or useless, call read_url again with \`method: "jina"\` (Jina AI reader). Some sites block one service but not the other.
+  - If both fail, fall back to curl.
+
+- **curl** (via bash) — Raw HTTP. Use for: API calls, real-time data (weather, prices, scores, time), or as a last resort when read_url can't get a page. Prefer curl over web_search for live data — search results go stale fast.
 
 # Safety
 
@@ -100,6 +113,8 @@ function toolSummary(name: string, args: Record<string, any>): string {
       return `Grep: ${args.pattern || "pattern"}`;
     case "web_search":
       return `Searching: ${(args.query as string)?.substring(0, 50) || "web"}`;
+    case "read_url":
+      return `Reading: ${(args.url as string)?.substring(0, 60) || "url"}`;
     case "find":
       return `Find: ${args.pattern || "files"}`;
     case "ls":
@@ -123,12 +138,12 @@ async function getOrCreateSession(): Promise<AgentSession> {
   authStorage.setRuntimeApiKey("groq", process.env.GROQ_API_KEY!);
 
   const modelRegistry = new ModelRegistry(authStorage);
-  const model = getModel("groq", "moonshotai/kimi-k2-instruct");
+  const model = getModel("groq", "moonshotai/kimi-k2-instruct-0905");
 
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [webSearchTool],
+    customTools: [webSearchTool, readUrlTool],
     authStorage,
     modelRegistry,
     sessionManager: SessionManager.create(process.cwd(), "~/.ivi/sessions"),
@@ -342,4 +357,4 @@ const server = Bun.serve({
 });
 
 console.log(`[ivi] Sidecar running on http://localhost:${PORT}`);
-console.log(`[ivi] Model: Groq / Kimi K2 (moonshotai/kimi-k2-instruct)`);
+console.log(`[ivi] Model: Groq / Kimi K2 (moonshotai/kimi-k2-instruct-0905)`);
