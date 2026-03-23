@@ -21,12 +21,13 @@
 import { getModel } from "@mariozechner/pi-ai";
 import {
   createAgentSession,
+  createExtensionRuntime,
   SessionManager,
   AuthStorage,
   ModelRegistry,
   codingTools,
 } from "@mariozechner/pi-coding-agent";
-import type { AgentSession } from "@mariozechner/pi-coding-agent";
+import type { AgentSession, ResourceLoader } from "@mariozechner/pi-coding-agent";
 import { webSearchTool } from "./search-tool";
 import { readUrlTool } from "./read-url-tool";
 import { thinkTool } from "./think-tool";
@@ -89,9 +90,17 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - Multi-step work: give a one-line status first ("checking..." / "on it") so the user knows work is happening, then do it.
 - If an approach is blocked, don't retry the same thing. Consider alternatives or ask the user.
 - Tool inputs and outputs are not visible to the user. If they ask to open, show, or play something, make it happen on screen (e.g. \`open <file>\`).
-- osascript is built-in and works without extra permissions for most system control (volume, brightness, apps, key simulation). Prefer it over third-party CLI tools.
+- For system control, prefer the system tool first, then osascript as fallback for things it doesn't cover yet.
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going, they'll come back.
+
+# Tool usage
+
+- Use bash for file operations like ls, rg, find.
+- Use read to examine files before editing — never use cat or sed to read files.
+- Use edit for precise changes (old text must match exactly).
+- Use write only for new files or complete rewrites.
+- When summarizing your actions, output plain text directly — don't use cat or bash to display what you did.
 
 # Web access
 
@@ -106,9 +115,13 @@ If you already know the answer confidently, just answer — no need to search. U
 
 - **curl** (via bash) — Raw HTTP. Use for: API calls, real-time data (weather, prices, scores, time), or as a last resort when read_url can't get a page. Prefer curl over web_search for live data — search results go stale fast.
 
+# System control
+
+You have a \`system\` tool for native Mac control. Prefer it over osascript for anything it supports. Its capabilities are growing — check the tool description for what's currently available.
+
 # Safety
 
-ivi has real access to this Mac. Act carefully:
+You have real access to this Mac. Act carefully:
 
 - Freely take local, reversible actions: reading files, running non-destructive commands, editing code.
 - For destructive or hard-to-reverse actions, pause and confirm with the user first.
@@ -119,7 +132,8 @@ ivi has real access to this Mac. Act carefully:
 # Your environment
 
 - Your previous conversation sessions are at ~/.ivi/sessions/ as JSONL (oldest first by filename).
-- Each line is a JSON object. Message structure: \`{"type":"message","message":{"role":"...","content":[{"type":"text","text":"..."}]}}\``;
+- Each line is a JSON object. Message structure: \`{"type":"message","message":{"role":"...","content":[{"type":"text","text":"..."}]}}\`
+`; // trailing newline so Pi's "Current date:" gets a blank line before it
 
 /** Build a human-readable one-liner from a tool call */
 function toolSummary(name: string, args: Record<string, any>): string {
@@ -176,24 +190,38 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const modelRegistry = new ModelRegistry(authStorage);
   const model = getModel("groq", "moonshotai/kimi-k2-instruct-0905");
 
+  // Custom resource loader — gives Pi our system prompt directly,
+  // prevents auto-discovery of CLAUDE.md files and Pi's own identity
+  const resourceLoader: ResourceLoader = {
+    getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getThemes: () => ({ themes: [], diagnostics: [] }),
+    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getSystemPrompt: () => SYSTEM_PROMPT,
+    getAppendSystemPrompt: () => [],
+    getPathMetadata: () => new Map(),
+    extendResources: () => {},
+    reload: async () => {},
+  };
+
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
     customTools: [thinkTool, webSearchTool, readUrlTool, systemTool],
     authStorage,
     modelRegistry,
+    resourceLoader,
     sessionManager: SessionManager.create(process.cwd(), "~/.ivi/sessions"),
     thinkingLevel: "off",
   });
 
-  // Build final prompt: ivi identity + Pi's battle-tested tool guidelines
-  // Strip Pi's identity line ("You are an expert coding assistant...") but keep
-  // the tool descriptions and usage guidelines
-  const piPrompt = s.systemPrompt;
-  const piToolSection = piPrompt
-    .replace(/^.*?(?=Available tools:)/s, "") // strip everything before tool list
-    .replace(/Pi documentation.*$/s, "");      // strip Pi docs references
-  s.agent.setSystemPrompt(SYSTEM_PROMPT + "\n\n# Tools\n\n" + piToolSection.trim());
+  // Set temperature to 0.6 (Moonshot's recommendation for K2 Instruct)
+  const originalOnPayload = (s.agent as any)._onPayload;
+  (s.agent as any)._onPayload = async (payload: any, model: any) => {
+    const result = originalOnPayload ? await originalOnPayload(payload, model) : payload;
+    return { ...result, temperature: 0.6 };
+  };
 
   // Safety: block sudo and /System writes
   s.agent.setBeforeToolCall(async (ctx) => {
