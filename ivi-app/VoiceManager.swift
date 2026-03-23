@@ -5,7 +5,7 @@ import os
 private let log = Logger(subsystem: "com.cortex.ivi", category: "Voice")
 
 /// Push-to-talk voice input using FluidAudio (Parakeet TDT CoreML on ANE).
-/// Hold Option+Space to record, release to transcribe and send.
+/// Hold Control to record, release to transcribe and send.
 @MainActor
 final class VoiceManager: ObservableObject {
     static let shared = VoiceManager()
@@ -75,6 +75,17 @@ final class VoiceManager: ObservableObject {
         } catch {
             log.error("Failed to start recording: \(error.localizedDescription)")
         }
+    }
+
+    /// Cancel recording without transcribing (e.g., user started Ctrl+key combo).
+    func cancelRecording() {
+        guard isRecording, let engine = audioEngine else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        audioEngine = nil
+        isRecording = false
+        audioBuffers = []
+        log.info("Recording cancelled")
     }
 
     /// Stop recording, transcribe, return text. Returns nil if no speech detected.

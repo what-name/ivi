@@ -35,13 +35,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Toggle (⌥ Space)", action: #selector(toggleNotch), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Toggle (Control)", action: #selector(toggleNotch), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q"))
         statusItem?.menu = menu
 
         requestAccessibilityIfNeeded()
-        setupFallbackMonitors()
         setupEventTap()
 
         // Launch sidecar
@@ -220,13 +219,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Hotkey
 
-    /// Track Option+Space hold state for push-to-talk
-    private var optionSpaceDownTime: Date?
+    /// Track Control key hold state for push-to-talk
+    private var controlDownTime: Date?
     private var isVoiceRecording = false
     private static let holdThreshold: TimeInterval = 0.2 // 200ms
-    /// Whether we consumed the Option+Space keyDown — only consume the matching keyUp when true.
+    /// Whether Control is being held as our hotkey (not as a modifier for Ctrl+C etc.)
     /// Accessed only from the event tap's runloop thread, so no synchronization needed.
-    nonisolated(unsafe) private static var optionSpaceActive = false
+    nonisolated(unsafe) private static var controlActive = false
+    /// Set to true if any key is pressed while Control is held — means user is doing Ctrl+something
+    nonisolated(unsafe) private static var controlCancelled = false
 
     private func requestAccessibilityIfNeeded() {
         let trusted = AXIsProcessTrustedWithOptions(
@@ -236,8 +237,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupEventTap() {
-        // Listen for both keyDown AND keyUp to detect hold vs tap
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        // Listen for keyDown (to detect Ctrl+key combos) and flagsChanged (Control press/release)
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
 
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -248,52 +249,57 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 return Unmanaged.passUnretained(event)
             }
 
-            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             let flags = event.flags
-            let isOptionSpace = keyCode == 49 && flags.contains(.maskAlternate) &&
-                !flags.contains(.maskCommand) && !flags.contains(.maskControl) && !flags.contains(.maskShift)
 
-            // Option+Space keyDown — consume it, mark active
-            if type == .keyDown && isOptionSpace {
-                AppDelegate.optionSpaceActive = true
-                DispatchQueue.main.async {
-                    AppDelegate.shared?.handleOptionSpaceDown()
-                }
-                return nil
-            }
+            if type == .flagsChanged {
+                let controlDown = flags.contains(.maskControl)
+                let otherModifiers = flags.contains(.maskCommand) || flags.contains(.maskAlternate) || flags.contains(.maskShift)
 
-            // Space keyUp — only consume if WE consumed the matching keyDown
-            if type == .keyUp && keyCode == 49 && AppDelegate.optionSpaceActive {
-                AppDelegate.optionSpaceActive = false
-                DispatchQueue.main.async {
-                    AppDelegate.shared?.handleOptionSpaceUp()
-                }
-                return nil
-            }
-
-            // Option key released while recording (flagsChanged, option no longer held)
-            if type == .flagsChanged && !flags.contains(.maskAlternate) && AppDelegate.optionSpaceActive {
-                AppDelegate.optionSpaceActive = false
-                DispatchQueue.main.async {
-                    if AppDelegate.shared?.isVoiceRecording == true {
-                        AppDelegate.shared?.handleOptionSpaceUp()
+                if controlDown && !otherModifiers && !AppDelegate.controlActive {
+                    // Control just pressed alone — start tracking
+                    AppDelegate.controlActive = true
+                    AppDelegate.controlCancelled = false
+                    DispatchQueue.main.async {
+                        AppDelegate.shared?.handleControlDown()
+                    }
+                } else if !controlDown && AppDelegate.controlActive {
+                    // Control released
+                    let wasCancelled = AppDelegate.controlCancelled
+                    AppDelegate.controlActive = false
+                    AppDelegate.controlCancelled = false
+                    if !wasCancelled {
+                        DispatchQueue.main.async {
+                            AppDelegate.shared?.handleControlUp()
+                        }
                     }
                 }
-                // Don't consume flagsChanged — not ours to take
             }
 
+            // Any key pressed while Control is held → user is doing Ctrl+something, abort
+            if type == .keyDown && AppDelegate.controlActive && !AppDelegate.controlCancelled {
+                AppDelegate.controlCancelled = true
+                DispatchQueue.main.async {
+                    // If we already started recording, cancel it
+                    if AppDelegate.shared?.isVoiceRecording == true {
+                        AppDelegate.shared?.cancelVoiceRecording()
+                    }
+                }
+            }
+
+            // Never consume events — Control alone has no output, and we must not block Ctrl+key combos
             return Unmanaged.passUnretained(event)
         }
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .defaultTap,
+            options: .listenOnly,
             eventsOfInterest: mask,
             callback: callback,
             userInfo: nil
         ) else {
-            logger.warning("CGEventTap failed — accessibility permission not granted yet")
+            logger.warning("CGEventTap failed — falling back to NSEvent monitors (tap only, no hold)")
+            setupFallbackMonitors()
             return
         }
 
@@ -301,21 +307,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        logger.info("CGEventTap active — Option+Space hotkey ready")
+        logger.info("CGEventTap active — Control key hotkey ready")
     }
 
     static weak var shared: AppDelegate?
 
-    func handleOptionSpaceDown() {
-        // Ignore key repeat
-        guard optionSpaceDownTime == nil else { return }
-        optionSpaceDownTime = Date()
+    func handleControlDown() {
+        // Ignore if already tracking
+        guard controlDownTime == nil else { return }
+        controlDownTime = Date()
 
         // After hold threshold, start recording
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold) { [weak self] in
-            guard let self, let downTime = self.optionSpaceDownTime else { return }
+            guard let self, let downTime = self.controlDownTime else { return }
             let elapsed = Date().timeIntervalSince(downTime)
-            if elapsed >= Self.holdThreshold && !self.isVoiceRecording {
+            if elapsed >= Self.holdThreshold && !self.isVoiceRecording && !AppDelegate.controlCancelled {
                 self.isVoiceRecording = true
                 logger.info("Hold detected — starting voice recording")
                 NotchManager.shared.show()
@@ -328,9 +334,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func handleOptionSpaceUp() {
-        let downTime = optionSpaceDownTime
-        optionSpaceDownTime = nil
+    func handleControlUp() {
+        let downTime = controlDownTime
+        controlDownTime = nil
 
         if isVoiceRecording {
             // Was recording — stop and transcribe (fire and forget)
@@ -353,31 +359,53 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func cancelVoiceRecording() {
+        guard isVoiceRecording else { return }
+        isVoiceRecording = false
+        controlDownTime = nil
+        logger.info("Voice recording cancelled — Ctrl+key combo detected")
+        NotchState.shared.isRecording = false
+        VoiceManager.shared.cancelRecording()
+    }
+
+    /// Whether Control was the last modifier pressed (for fallback monitors).
+    private var fallbackControlWasDown = false
+
     private func setupFallbackMonitors() {
         // Fallback monitors for when event tap isn't available
-        // These only handle tap (not hold) since NSEvent monitors can't reliably
-        // track keyUp for global events
-        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.modifierFlags.contains(.option) && event.keyCode == 49
-                && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.control)
-            {
-                Task { @MainActor in
-                    self?.toggleNotch()
+        // These only handle tap (not hold) — track Control specifically
+        NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self else { return }
+            let controlDown = event.modifierFlags.contains(.control)
+            let otherModifiers = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) || event.modifierFlags.contains(.shift)
+            if controlDown && !otherModifiers {
+                self.fallbackControlWasDown = true
+            } else if !controlDown && self.fallbackControlWasDown {
+                self.fallbackControlWasDown = false
+                if !otherModifiers {
+                    Task { @MainActor in self.toggleNotch() }
                 }
+            } else {
+                self.fallbackControlWasDown = false
             }
         }
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.modifierFlags.contains(.option) && event.keyCode == 49
-                && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.control)
-            {
-                Task { @MainActor in
-                    self?.toggleNotch()
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self else { return event }
+            let controlDown = event.modifierFlags.contains(.control)
+            let otherModifiers = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) || event.modifierFlags.contains(.shift)
+            if controlDown && !otherModifiers {
+                self.fallbackControlWasDown = true
+            } else if !controlDown && self.fallbackControlWasDown {
+                self.fallbackControlWasDown = false
+                if !otherModifiers {
+                    Task { @MainActor in self.toggleNotch() }
                 }
-                return nil
+            } else {
+                self.fallbackControlWasDown = false
             }
             return event
         }
-        logger.info("Fallback NSEvent monitors active")
+        logger.info("Fallback NSEvent monitors active (tap only)")
     }
 
     @objc func toggleNotch() {

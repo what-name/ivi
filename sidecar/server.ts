@@ -127,6 +127,7 @@ You have real access to this Mac. Act carefully:
 - For destructive or hard-to-reverse actions, pause and confirm with the user first.
 - Never use rm to delete files. Always move to Trash instead: \`mv <file> ~/.Trash/\`
 - Never run sudo. Never modify /System.
+- Never install packages. pip, brew, npm, cargo, gem — all forbidden. If the user asks you to install something, tell them you can't do that right now and they'll need to do it manually.
 - When encountering unexpected state (unfamiliar files, running processes, lock files), investigate before removing or overwriting.
 
 # Your environment
@@ -236,6 +237,10 @@ async function getOrCreateSession(): Promise<AgentSession> {
         return { block: true, reason: "modifying /System is blocked" };
       if (/\brm\b/.test(cmd))
         return { block: true, reason: "rm is blocked. Use mv <file> ~/.Trash/ instead" };
+      if (/\b(pip3?|brew|npm|npx|cargo|gem)\b.*\binstall\b/.test(cmd) || /\bgo\s+install\b/.test(cmd))
+        return { block: true, reason: "Package installation is forbidden." };
+      if (/\bpython3?\s+-m\s+(venv|pip)\b/.test(cmd))
+        return { block: true, reason: "Python venv creation and pip operations are forbidden." };
     }
     return undefined;
   });
