@@ -18,7 +18,7 @@ import type { ToolDefinition } from "@mariozechner/pi-coding-agent";
 const ThinkParams = Type.Object({
   thought: Type.String({
     description:
-      "Your internal reasoning. Not shown to the user. Use this to plan, analyze, reflect on tool results, or work through complex problems before responding.",
+      "Your reasoning, analysis, and planning.",
   }),
 });
 
@@ -26,14 +26,16 @@ export const thinkTool: ToolDefinition<typeof ThinkParams> = {
   name: "thinking",
   label: "Thinking",
   description:
-    "Use this tool to think through problems step-by-step before responding. Your thinking is not shown to the user, it's only visible to you.",
-  promptSnippet: `thinking: Internal reasoning scratchpad. Use this to:
+    "Your reasoning step. Call this before responding and after receiving tool results to prepare your best response.",
+  promptSnippet: `thinking: Your internal reasoning step.
+- Call FIRST on every turn before any other tool or text
+- Call again after receiving tool results to process them
 - Plan your approach before acting
-- Analyze and synthesize tool results (search results, file contents, command output)
+- Analyze and synthesize tool results
 - Decide what information the user actually needs vs what you can skip
 - Work through multi-step problems
 
-No length constraints on thinking. Be as thorough as you need.`,
+No length constraints. Be as thorough as you need.`,
   parameters: ThinkParams,
   async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
     // No-op. The value is in the model generating the thought tokens,

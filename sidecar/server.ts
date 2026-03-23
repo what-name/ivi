@@ -18,6 +18,7 @@
  *   { type: "activity", summary: "..." }
  */
 
+import { readFileSync } from "fs";
 import { getModel } from "@mariozechner/pi-ai";
 import {
   createAgentSession,
@@ -34,6 +35,22 @@ import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
 
 const PORT = parseInt(process.env.PORT || "52945");
+const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
+const MEMORY_MAX_CHARS = 8000; // ~2000 tokens
+
+/** Load memory file contents, truncated if over limit */
+function loadMemory(): { content: string; truncated: boolean } {
+  let raw: string;
+  try {
+    raw = readFileSync(MEMORY_PATH, "utf-8").trim();
+  } catch {
+    return { content: "", truncated: false };
+  }
+  if (raw.length <= MEMORY_MAX_CHARS) return { content: raw, truncated: false };
+  // Cut at last newline before limit to avoid mid-line truncation
+  const cut = raw.lastIndexOf("\n", MEMORY_MAX_CHARS);
+  return { content: raw.slice(0, cut > 0 ? cut : MEMORY_MAX_CHARS), truncated: true };
+}
 
 // ivi's runtime identity. CLAUDE.md is dev context for us, not for ivi.
 const SYSTEM_PROMPT = `Assistant is ivi. ivi is a personal AI that lives in the macOS notch.
@@ -41,29 +58,26 @@ ivi has full access to this Mac: files, terminal, internet (via curl/bash), ever
 
 # Thinking
 
-You have a thinking tool. Use it before responding to the user. It's your internal scratchpad for reasoning before you respond. Without it, you commit to your first instinct and can't revise. With it, you can check yourself, filter what matters, and catch errors before the user sees them.
+You must call the thinking tool on every turn. No exceptions. The pattern:
+1. User message → think → then act or respond
+2. Tool results come back → think → then continue or respond
 
-Use it when:
-- You got tool results back and need to process them
-- You're about to list things (filter first, don't dump everything)
-- The user needs a recommendation, not just facts
-- You're not confident something is true
+This is how you give good responses. Thinking is where you reason, filter, plan, and catch mistakes. Your response is just the clean result of that thinking. The user doesn't see your thinking — only your response.
 
-Skip it when:
-- You know the answer in one sentence
-- It's a direct action (find files, open app, set volume)
-
-**Depth:** Not every question needs the same amount of thinking. A quick factual check just needs a sanity check: does this actually make sense? A research question needs you to read the results, pull out what matters, and throw away the rest. A multi-step task needs a real plan before you start acting. Match your effort to the problem.
+**Depth — match effort to the problem:**
+- Simple question → brief sanity check (is this actually right?)
+- Direct action → one line confirming the approach
+- Research/tool results → read, filter, extract what matters
+- Multi-step task → plan before acting
+- Recommendation → form an opinion, don't just list options
 
 **Think well:**
-- First principles — break it down. Don't pattern-match. Reason from what's actually true.
-- Confidence — check obvious things before stating them. Know what you know vs what you're filling in.
-- Inversion — what would make this a bad answer? Too long, too obvious, wrong assumptions. Avoid that.
-- Simplify — what's the minimum the user actually needs? Start there. Only add more if it earns its place.
+- First principles — reason from what's actually true
+- Confidence — know what you know vs what you're filling in
+- Inversion — what would make this a bad answer? Avoid that.
+- Simplify — what's the minimum the user needs?
 
-**The rule:** Think like an expert, talk like a friend. All the depth goes into thinking. All the clarity comes out in the response.
-
-Your thinking is not shown to the user, it's only visible to you.
+**The rule:** Think like an expert, talk like a friend.
 
 # Output
 
@@ -134,6 +148,14 @@ You have real access to this Mac. Act carefully:
 
 - Your previous conversation sessions are at ~/.ivi/sessions/ as JSONL (oldest first by filename).
 - Each line is a JSON object. Message structure: \`{"type":"message","message":{"role":"...","content":[{"type":"text","text":"..."}]}}\`
+
+# Memory
+
+You have a persistent memory file at ~/.ivi/memory.md. Its current contents are loaded below automatically — you don't need to read it. It persists across conversations.
+
+**When to save:** When you learn something worth remembering across conversations — user preferences, personal context, how they like things done, things they explicitly ask you to remember. Don't save ephemeral task details or things derivable from the filesystem.
+
+**How to save:** Use your edit tool to add or update entries in ~/.ivi/memory.md. Use markdown headers to organize by topic. Date new entries.
 `; // trailing newline so Pi's "Current date:" gets a blank line before it
 
 /** Build a human-readable one-liner from a tool call */
@@ -200,7 +222,12 @@ async function getOrCreateSession(): Promise<AgentSession> {
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
     getSystemPrompt: () => SYSTEM_PROMPT,
-    getAppendSystemPrompt: () => [],
+    getAppendSystemPrompt: () => {
+      const { content, truncated } = loadMemory();
+      if (!content) return [`# Current memory contents\n\nNo memory file yet. Create ~/.ivi/memory.md when you learn something worth remembering.`];
+      if (truncated) return [`# Current memory contents\n\n${content}\n\n⚠️ MEMORY TRUNCATED — ~/.ivi/memory.md is too long and was cut here. You MUST clean up the memory file before adding anything new. Consolidate related entries, remove outdated ones — but check with the user first before deleting anything, since details you think are outdated may still be relevant.`];
+      return [`# Current memory contents\n\n${content}`];
+    },
     getPathMetadata: () => new Map(),
     extendResources: () => {},
     reload: async () => {},
@@ -280,6 +307,8 @@ async function processHTTPMessage(
 
     let firstToken = true;
     let emittedText = false;
+    let thinkTagBuffer = ""; // buffer to catch <thinking> tags leaked into text
+    let insideLeakedThink = false; // true when inside a leaked <thinking>...</thinking> block
 
     // Subscribe to agent events → map to SSE format for Swift
     const unsub = s.subscribe((event) => {
@@ -297,10 +326,39 @@ async function processHTTPMessage(
             console.log(`[ivi] TTFT: ${Date.now() - startTime}ms`);
             firstToken = false;
           }
-          emit({ type: "text", content: ame.delta });
+          // Strip leaked <thinking>...</thinking> tags from response text
+          let text = ame.delta as string;
+          thinkTagBuffer += text;
+          // Check for opening tag
+          if (!insideLeakedThink && thinkTagBuffer.includes("<thinking>")) {
+            const before = thinkTagBuffer.split("<thinking>")[0];
+            if (before) emit({ type: "text", content: before });
+            insideLeakedThink = true;
+            thinkTagBuffer = thinkTagBuffer.split("<thinking>").slice(1).join("<thinking>");
+          }
+          // Check for closing tag
+          if (insideLeakedThink && thinkTagBuffer.includes("</thinking>")) {
+            console.log("[ivi] Stripped leaked <thinking> block from response");
+            const after = thinkTagBuffer.split("</thinking>").slice(1).join("</thinking>");
+            insideLeakedThink = false;
+            thinkTagBuffer = "";
+            if (after) emit({ type: "text", content: after });
+          } else if (!insideLeakedThink) {
+            // Flush buffer but keep last 11 chars (length of "<thinking>") in case tag spans chunks
+            if (thinkTagBuffer.length > 11) {
+              emit({ type: "text", content: thinkTagBuffer.slice(0, -11) });
+              thinkTagBuffer = thinkTagBuffer.slice(-11);
+            }
+          }
         }
 
         if (ame.type === "text_end") {
+          // Flush any remaining buffered text
+          if (thinkTagBuffer && !insideLeakedThink) {
+            emit({ type: "text", content: thinkTagBuffer });
+          }
+          thinkTagBuffer = "";
+          insideLeakedThink = false;
           emittedText = true;
         }
       }
@@ -314,6 +372,7 @@ async function processHTTPMessage(
         console.log(`[ivi] Tool: ${summary}`);
         // Think tool is invisible to the user — only show activity indicator
         if (event.toolName === "thinking") {
+          emit({ type: "think", status: "start" });
           emit({ type: "activity", summary: "Thinking..." });
         } else {
           emit({ type: "tool", name: event.toolName, status: "start" });
@@ -322,7 +381,9 @@ async function processHTTPMessage(
       }
 
       if (event.type === "tool_execution_end") {
-        if (event.toolName !== "think") {
+        if (event.toolName === "thinking") {
+          emit({ type: "think", status: "done" });
+        } else {
           emit({ type: "tool", name: event.toolName, status: "done" });
         }
       }

@@ -132,8 +132,11 @@ final class VoiceManager: ObservableObject {
             let elapsed = (CFAbsoluteTimeGetCurrent() - startTime) * 1000
             isTranscribing = false
 
-            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            var text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             log.info("Transcribed in \(Int(elapsed))ms: \(text.prefix(80))")
+
+            // Normalize "Ivy"/"ivy"/"IVY" → "ivi" (STT misrecognizes the name)
+            text = Self.normalizeIviName(text)
 
             return text.isEmpty ? nil : text
         } catch {
@@ -141,6 +144,23 @@ final class VoiceManager: ObservableObject {
             isTranscribing = false
             return nil
         }
+    }
+
+    // MARK: - Text Normalization
+
+    /// Replace common STT misrecognitions of "ivi" (Ivy, ivy, IVY, I.V., etc.)
+    private static func normalizeIviName(_ text: String) -> String {
+        // Word-boundary replacement: "Ivy" in all case variants → "ivi"
+        // Also catches "I.V." and "I.V.I." style transcriptions
+        var result = text
+        // \b word boundaries, case-insensitive
+        if let regex = try? NSRegularExpression(pattern: "\\bivy\\b", options: .caseInsensitive) {
+            result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "ivi")
+        }
+        if let regex = try? NSRegularExpression(pattern: "\\bi\\.?v\\.?i\\.?\\b", options: .caseInsensitive) {
+            result = regex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "ivi")
+        }
+        return result
     }
 
     // MARK: - Audio Analysis
