@@ -98,12 +98,22 @@ extension DynamicNotch {
         guard state != .expanded else { return }
 
         closePanelTask?.cancel()
-        if state == .hidden || windowController?.window?.screen != screen {
-            initializeWindow(screen: screen)
-        }
 
-        Task { @MainActor in
-            if state != .hidden {
+        let needsNewWindow = state == .hidden || windowController?.window?.screen != screen
+
+        if needsNewWindow {
+            // Create window but don't show it yet
+            initializeWindow(screen: screen, orderFront: false)
+
+            // Start animation BEFORE showing window — hides initial misaligned frames
+            withAnimation(style.openingAnimation) {
+                self.state = .expanded
+            }
+
+            // Now show window with animation already in progress
+            showWindow()
+        } else {
+            Task { @MainActor in
                 if !skipHide {
                     withAnimation(style.closingAnimation) {
                         self.state = .hidden
@@ -115,10 +125,6 @@ extension DynamicNotch {
                 }
 
                 withAnimation(style.conversionAnimation) {
-                    self.state = .expanded
-                }
-            } else {
-                withAnimation(style.openingAnimation) {
                     self.state = .expanded
                 }
             }
@@ -140,12 +146,21 @@ extension DynamicNotch {
         }
 
         closePanelTask?.cancel()
-        if state == .hidden || windowController?.window?.screen != screen {
-            initializeWindow(screen: screen)
-        }
 
-        Task { @MainActor in
-            if state != .hidden {
+        let needsNewWindow = state == .hidden || windowController?.window?.screen != screen
+
+        if needsNewWindow {
+            // Create window but don't show it yet
+            initializeWindow(screen: screen, orderFront: false)
+
+            // Start animation BEFORE showing window
+            withAnimation(style.openingAnimation) {
+                self.state = .compact
+            }
+
+            showWindow()
+        } else {
+            Task { @MainActor in
                 if !skipHide {
                     withAnimation(style.closingAnimation) {
                         self.state = .hidden
@@ -157,10 +172,6 @@ extension DynamicNotch {
                 }
 
                 withAnimation(style.conversionAnimation) {
-                    self.state = .compact
-                }
-            } else {
-                withAnimation(style.openingAnimation) {
                     self.state = .compact
                 }
             }
@@ -198,10 +209,30 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
         closePanelTask = Task {
-            try? await Task.sleep(for: .seconds(0.25)) // Match closingAnimation duration
+            try? await Task.sleep(for: .seconds(0.20)) // Wait for most of 0.25s close animation
+
+            // Brief fade to hide closing alignment glitch
+            await fadeOutWindow(duration: 0.05)
+
             guard Task.isCancelled != true else { return }
             deinitializeWindow()
             completion?()
+        }
+    }
+
+    /// Fades out the window smoothly before closing.
+    @MainActor
+    private func fadeOutWindow(duration: Double = 0.1) async {
+        guard let window = windowController?.window else { return }
+
+        await withCheckedContinuation { continuation in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                window.animator().alphaValue = 0
+            } completionHandler: {
+                continuation.resume()
+            }
         }
     }
 }
@@ -212,14 +243,12 @@ private extension DynamicNotch {
     /// Always returns .notch style — ivi uses notch-style popdown on all screens
     func effectiveStyle(for screen: NSScreen) -> DynamicNotchStyle {
         if style == .auto {
-            // Always notch-style, even on notchless screens (iMacs, external displays)
-            // NSScreen.notchFrameWithMenubarAsBackup provides a virtual notch area
             return .notch
         }
         return style
     }
 
-    func initializeWindow(screen: NSScreen) {
+    func initializeWindow(screen: NSScreen, orderFront: Bool = true) {
         deinitializeWindow()
 
         notchSize = screen.notchFrameWithMenubarAsBackup.size
@@ -254,9 +283,27 @@ private extension DynamicNotch {
         )
 
         panel.layoutIfNeeded()
-        panel.orderFrontRegardless()
+
+        if orderFront {
+            panel.orderFrontRegardless()
+        }
 
         windowController = .init(window: panel)
+    }
+
+    /// Shows the window with a fade-in, after animation has already started.
+    func showWindow() {
+        guard let window = windowController?.window else { return }
+
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+
+        // Brief fade-in hides first misaligned frames of the opening animation
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.08
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
+        }
     }
 
     func deinitializeWindow() {

@@ -33,6 +33,7 @@ import { webSearchTool } from "./search-tool";
 import { readUrlTool } from "./read-url-tool";
 import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
+import { fileSearchTool } from "./file-search-tool";
 
 const PORT = parseInt(process.env.PORT || "52945");
 const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
@@ -110,7 +111,13 @@ Responses render in a compact notch panel. These formatting rules exist because 
 
 # Tool usage
 
-- Use bash for file operations like ls, rg, find.
+- **find_files** — Find files and folders on this Mac. Much faster than find/grep. Searches filenames AND file contents in parallel.
+  - find_files({query: "hex"}) → finds folders, files, and content matches
+  - find_files({query: "invoice", path: "~/Desktop/Files/Vibe Studios"}) → scoped search
+  - By default, filename search covers all of ~, content search covers ~/Desktop, ~/Documents, ~/Downloads. Set path to search content elsewhere.
+  - Use this for LOCAL file search. For web/internet search, use web_search.
+  - NEVER use find or grep via bash. Always use find_files instead.
+- Use bash for ls, file operations, running commands.
 - Use read to examine files before editing — never use cat or sed to read files.
 - Use edit for precise changes (old text must match exactly).
 - Use write only for new files or complete rewrites.
@@ -236,7 +243,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool],
+    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool],
     authStorage,
     modelRegistry,
     resourceLoader,
@@ -301,7 +308,8 @@ async function processHTTPMessage(
     }
   }
 
-  const startTime = Date.now();
+  const turnStart = Date.now();
+  let llmRequestTime = Date.now(); // reset before each LLM call
   try {
     const s = await getOrCreateSession();
 
@@ -323,7 +331,9 @@ async function processHTTPMessage(
 
         if (ame.type === "text_delta") {
           if (firstToken) {
-            console.log(`[ivi] TTFT: ${Date.now() - startTime}ms`);
+            const ttft = Date.now() - llmRequestTime;
+            const sinceStart = Date.now() - turnStart;
+            console.log(`[ivi] TTFT: ${ttft}ms (${sinceStart}ms since user message)`);
             firstToken = false;
           }
           // Strip leaked <thinking>...</thinking> tags from response text
@@ -386,6 +396,9 @@ async function processHTTPMessage(
         } else {
           emit({ type: "tool", name: event.toolName, status: "done" });
         }
+        // Reset LLM timer — next TTFT measures from after tool completes
+        llmRequestTime = Date.now();
+        firstToken = true;
       }
     });
 
@@ -393,17 +406,24 @@ async function processHTTPMessage(
     await s.prompt(content);
     unsub();
 
-    const elapsed = Date.now() - startTime;
+    const elapsed = Date.now() - turnStart;
     console.log(`[ivi] Response complete (${elapsed}ms total)`);
     emit({ type: "done" });
   } catch (err: any) {
-    console.error(`[ivi] Error: ${err.message}`);
-    emit({ type: "error", content: err.message });
-    // Session may be broken — recreate next time
-    try {
-      session?.dispose();
-    } catch {}
-    session = null;
+    const msg = err.message || String(err);
+    // Interrupts/cancellations are normal — just end the turn silently
+    if (msg.toLowerCase().includes("cancel") || msg.toLowerCase().includes("abort")) {
+      console.log(`[ivi] Interrupted: ${msg}`);
+      emit({ type: "done" });
+    } else {
+      console.error(`[ivi] Error: ${msg}`);
+      emit({ type: "error", content: msg });
+      // Session may be broken — recreate next time
+      try {
+        session?.dispose();
+      } catch {}
+      session = null;
+    }
   }
 
   httpProcessing = false;
