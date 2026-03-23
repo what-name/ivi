@@ -262,6 +262,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     DispatchQueue.main.async {
                         AppDelegate.shared?.handleControlDown()
                     }
+                } else if controlDown && otherModifiers && AppDelegate.controlActive && !AppDelegate.controlCancelled {
+                    // Control still held but another modifier added (e.g. Ctrl+Option for Magnet) — cancel
+                    AppDelegate.controlCancelled = true
+                    DispatchQueue.main.async {
+                        if AppDelegate.shared?.isVoiceRecording == true {
+                            AppDelegate.shared?.cancelVoiceRecording()
+                        }
+                    }
                 } else if !controlDown && AppDelegate.controlActive {
                     // Control released
                     let wasCancelled = AppDelegate.controlCancelled
@@ -380,6 +388,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let otherModifiers = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) || event.modifierFlags.contains(.shift)
             if controlDown && !otherModifiers {
                 self.fallbackControlWasDown = true
+            } else if controlDown && otherModifiers {
+                // Ctrl+Option/Cmd/Shift — not our hotkey
+                self.fallbackControlWasDown = false
             } else if !controlDown && self.fallbackControlWasDown {
                 self.fallbackControlWasDown = false
                 if !otherModifiers {
@@ -395,6 +406,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let otherModifiers = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) || event.modifierFlags.contains(.shift)
             if controlDown && !otherModifiers {
                 self.fallbackControlWasDown = true
+            } else if controlDown && otherModifiers {
+                // Ctrl+Option/Cmd/Shift — not our hotkey
+                self.fallbackControlWasDown = false
             } else if !controlDown && self.fallbackControlWasDown {
                 self.fallbackControlWasDown = false
                 if !otherModifiers {
