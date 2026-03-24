@@ -213,12 +213,25 @@ async function getOrCreateSession(): Promise<AgentSession> {
 
   console.log("[ivi] Creating new Pi agent session");
 
-  // Auth — inject Groq API key
+  // Auth — proxy secret, real API keys live in the CF proxy
   const authStorage = AuthStorage.inMemory();
-  authStorage.setRuntimeApiKey("groq", process.env.GROQ_API_KEY!);
+  const provider = process.env.IVI_PROVIDER || "groq";
+  authStorage.setRuntimeApiKey(provider, process.env.IVI_PROXY_SECRET || "");
 
   const modelRegistry = new ModelRegistry(authStorage);
-  const model = getModel("groq", "moonshotai/kimi-k2-instruct-0905");
+
+  // Provider switch: IVI_PROVIDER=together|groq (default: groq)
+  // All requests route through CF proxy which holds the real API keys
+  const proxyUrl = process.env.IVI_PROXY_URL || "https://ivi-proxy.example.workers.dev";
+  const baseModel = provider === "together"
+    ? getModel("together", "moonshotai/Kimi-K2.5")
+    : getModel("groq", "moonshotai/kimi-k2-instruct-0905");
+  const model = {
+    ...baseModel,
+    baseUrl: `${proxyUrl}/v1`,
+    headers: { ...baseModel.headers, "X-Provider": provider },
+  };
+  console.log(`[ivi] Provider: ${provider}, model: ${model.id}, proxy: ${proxyUrl}`);
 
   // Custom resource loader — gives Pi our system prompt directly,
   // prevents auto-discovery of CLAUDE.md files and Pi's own identity
@@ -251,11 +264,15 @@ async function getOrCreateSession(): Promise<AgentSession> {
     thinkingLevel: "off",
   });
 
-  // Set temperature to 0.6 (Moonshot's recommendation for K2 Instruct)
+  // Inject temperature + K2.5 thinking=false via onPayload hook
   const originalOnPayload = (s.agent as any)._onPayload;
-  (s.agent as any)._onPayload = async (payload: any, model: any) => {
-    const result = originalOnPayload ? await originalOnPayload(payload, model) : payload;
-    return { ...result, temperature: 0.6 };
+  (s.agent as any)._onPayload = async (payload: any, mdl: any) => {
+    const result = originalOnPayload ? await originalOnPayload(payload, mdl) : payload;
+    const patched: any = { ...result, temperature: 0.6 };
+    if (provider === "together") {
+      patched.chat_template_kwargs = { thinking: false };
+    }
+    return patched;
   };
 
   // Safety: block sudo and /System writes

@@ -1,11 +1,8 @@
 /**
- * ivi web search tool — Perplexity Search API
+ * ivi web search tool — Perplexity Search API (via CF proxy)
  *
  * 5 results, full page content (4096 tokens/page). Simple.
- *
- * ⚠️ SHIPPING: PERPLEXITY_API_KEY loaded from process.env.
- * Must be replaced with a proxy before app distribution.
- * Keys must NEVER be bundled in .app or Xcode env vars.
+ * Routes through ivi-proxy which holds the Perplexity API key.
  */
 
 import { Type } from "@sinclair/typebox";
@@ -44,15 +41,13 @@ export const webSearchTool: ToolDefinition<typeof SearchParams> = {
     console.log(`[search] Query: "${cleanQuery}" (raw: "${query}")`);
     const startTime = Date.now();
 
-    // ⚠️ SHIPPING: Direct API key usage — must proxy before distribution
-    const apiKey = process.env.PERPLEXITY_API_KEY;
-    if (!apiKey) throw new Error("PERPLEXITY_API_KEY not set");
+    const proxyUrl = process.env.IVI_PROXY_URL || "https://ivi-proxy.example.workers.dev";
 
-    const res = await fetch("https://api.perplexity.ai/search", {
+    const res = await fetch(`${proxyUrl}/v1/perplexity/search`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        "Authorization": `Bearer ${process.env.IVI_PROXY_SECRET || ""}`,
       },
       body: JSON.stringify({
         query: cleanQuery,
