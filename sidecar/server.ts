@@ -34,6 +34,19 @@ import { readUrlTool } from "./read-url-tool";
 import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
 import { fileSearchTool } from "./file-search-tool";
+import { resolve, dirname } from "path";
+import { readFileSync } from "fs";
+
+// Load .env from sidecar directory (source of truth for provider config)
+try {
+  const envPath = resolve(dirname(import.meta.path), ".env");
+  for (const line of readFileSync(envPath, "utf-8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq > 0) process.env[trimmed.slice(0, eq)] ??= trimmed.slice(eq + 1);
+  }
+} catch {}
 
 const PORT = parseInt(process.env.PORT || "52945");
 const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
@@ -105,7 +118,8 @@ Responses render in a compact notch panel. These formatting rules exist because 
 - Multi-step work: give a one-line status first ("checking..." / "on it") so the user knows work is happening, then do it.
 - If an approach is blocked, don't retry the same thing. Consider alternatives or ask the user.
 - Tool inputs and outputs are not visible to the user. If they ask to open, show, or play something, make it happen on screen (e.g. \`open <file>\`).
-- For system control, prefer the system tool first, then osascript as fallback for things it doesn't cover yet.
+- For system control (volume, brightness, clipboard, system info), ALWAYS use the system tool. Never use pbcopy/pbpaste/osascript when the system tool covers it. Only fall back to osascript for things the system tool doesn't support yet.
+- Clipboard: \`clipboard get\` reads everything — text, images (returned as vision input), file URLs. \`clipboard copy <path>\` copies any file to clipboard (images paste as images, files paste as file references).
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going, they'll come back.
 
@@ -233,7 +247,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
         provider: "together" as any,
         baseUrl: `${proxyUrl}/v1`,
         reasoning: false,
-        input: ["text" as const],
+        input: ["text" as const, "image" as const],
         cost: { input: 0.5, output: 2.8, cacheRead: 0, cacheWrite: 0 },
         contextWindow: 262144,
         maxTokens: 8192,
@@ -393,20 +407,29 @@ async function processHTTPMessage(
             firstToken = false;
           }
           streamEnd = Date.now();
-          // Strip leaked <thinking>...</thinking> tags from response text
+          // Strip leaked thinking from response text.
+          // K2.5 sometimes leaks reasoning with <think>/<thinking> tags, or
+          // without an opening tag at all. If we see a closing tag, cut everything before it.
           let text = ame.delta as string;
           thinkTagBuffer += text;
-          // Check for opening tag
-          if (!insideLeakedThink && thinkTagBuffer.includes("<thinking>")) {
-            const before = thinkTagBuffer.split("<thinking>")[0];
+          // Check for opening tag — match both <thinking> and <think>
+          const openMatch = thinkTagBuffer.match(/<think(?:ing)?>/);
+          if (!insideLeakedThink && openMatch) {
+            const before = thinkTagBuffer.slice(0, openMatch.index!);
             if (before) emit({ type: "text", content: before });
             insideLeakedThink = true;
-            thinkTagBuffer = thinkTagBuffer.split("<thinking>").slice(1).join("<thinking>");
+            thinkTagBuffer = thinkTagBuffer.slice(openMatch.index! + openMatch[0].length);
           }
-          // Check for closing tag
-          if (insideLeakedThink && thinkTagBuffer.includes("</thinking>")) {
-            console.log("[ivi] Stripped leaked <thinking> block from response");
-            const after = thinkTagBuffer.split("</thinking>").slice(1).join("</thinking>");
+          // Check for closing tag — match both </thinking> and </think>
+          const closeMatch = thinkTagBuffer.match(/<\/think(?:ing)?>/);
+          if (closeMatch) {
+            // If no opening tag was seen, the model leaked reasoning without tags — discard all before
+            if (!insideLeakedThink) {
+              console.log("[ivi] Stripped leaked think block (no opening tag)");
+            } else {
+              console.log("[ivi] Stripped leaked think block from response");
+            }
+            const after = thinkTagBuffer.slice(closeMatch.index! + closeMatch[0].length);
             insideLeakedThink = false;
             thinkTagBuffer = "";
             if (after) emit({ type: "text", content: after });

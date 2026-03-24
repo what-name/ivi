@@ -10,6 +10,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@mariozechner/pi-coding-agent";
+import { resizeImage } from "./node_modules/@mariozechner/pi-coding-agent/dist/utils/image-resize.js";
 import { resolve, dirname } from "path";
 import { existsSync } from "fs";
 
@@ -58,6 +59,11 @@ DISPLAY:
   display set <0-100> builtin — set built-in display brightness explicitly
   display list — list all displays with brightness level and DDC status
 
+CLIPBOARD:
+  clipboard get — read clipboard: text printed inline, images returned as vision input, file URLs listed
+  clipboard set "<text>" — copy text to clipboard
+  clipboard copy "<path>" — copy a file to clipboard (images paste as images, others as file references)
+
 SYSTEM:
   system-info — macOS version, CPU, cores, RAM used, disk free, battery level + health + cycles, display resolutions, uptime, thermal state, hostname, IP, top processes by CPU`,
   }),
@@ -67,7 +73,7 @@ export const systemTool: ToolDefinition<typeof SystemParams> = {
   name: "system",
   label: "System Control",
   description:
-    "Native Mac control: audio (volume, devices, mute), display (brightness), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
+    "Native Mac control: audio (volume, devices, mute), display (brightness), clipboard (get/set/copy — text, images, files), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
   promptSnippet: `system: Native Mac control via ivi-system CLI. Use this instead of osascript when possible.
 
 Audio commands:
@@ -91,6 +97,11 @@ Display notes:
 - "my monitor" = external. "MacBook screen" / "laptop screen" / "built-in" = built-in display.
 - External brightness uses DDC (hardware control). Built-in uses Apple's display API. Both 0-100 range.
 - On M1 HDMI, reads may be unavailable — set works but get may show "unknown". This is normal.
+
+Clipboard commands:
+  system({command: "clipboard get"}) → read clipboard contents (text, images, file URLs). Images are returned as vision input automatically.
+  system({command: 'clipboard set "hello"'}) → copy text to clipboard
+  system({command: 'clipboard copy "~/Downloads/photo.png"'}) → copy file to clipboard. Images paste as image data; other files paste as file references (Cmd+V in Finder).
 
 System info:
   system({command: "system-info"}) → full system snapshot: macOS version, CPU, RAM, disk, battery health, displays, uptime, thermal, top processes
@@ -131,8 +142,42 @@ Notes:
         };
       }
 
+      const output = stdout.trim();
+
+      // Clipboard image: IMAGE:<mime>:<WxH>:<base64>
+      if (output.startsWith("IMAGE:")) {
+        try {
+          const firstColon = output.indexOf(":");
+          const secondColon = output.indexOf(":", firstColon + 1);
+          const thirdColon = output.indexOf(":", secondColon + 1);
+          const mime = output.substring(firstColon + 1, secondColon);
+          const dims = output.substring(secondColon + 1, thirdColon);
+          const base64 = output.substring(thirdColon + 1);
+
+          const resized = await resizeImage({ type: "image", data: base64, mimeType: mime });
+          const note = resized.wasResized
+            ? `Image from clipboard (${dims}, resized to ${resized.width}x${resized.height})`
+            : `Image from clipboard (${dims})`;
+          console.log(`[ivi-system] Clipboard image: ${dims}, ${resized.wasResized ? `resized to ${resized.width}x${resized.height}` : "no resize needed"}`);
+
+          return {
+            content: [
+              { type: "text" as const, text: note },
+              { type: "image" as const, data: resized.data, mimeType: resized.mimeType },
+            ],
+            details: undefined,
+          };
+        } catch (e: any) {
+          console.error(`[ivi-system] Image parse error: ${e.message}`);
+          return {
+            content: [{ type: "text" as const, text: "Clipboard contains an image but failed to process it." }],
+            details: undefined,
+          };
+        }
+      }
+
       return {
-        content: [{ type: "text" as const, text: stdout.trim() }],
+        content: [{ type: "text" as const, text: output }],
         details: undefined,
       };
     } catch (err: any) {
