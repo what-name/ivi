@@ -207,6 +207,8 @@ function toolSummary(name: string, args: Record<string, any>): string {
 // --- Session lifecycle ---
 
 let session: AgentSession | null = null;
+let llmCallFiredAt = 0; // set in onPayload, read in subscriber
+let llmCallNumber = 0;  // monotonic counter for log correlation
 
 async function getOrCreateSession(): Promise<AgentSession> {
   if (session) return session;
@@ -216,21 +218,32 @@ async function getOrCreateSession(): Promise<AgentSession> {
   // Auth — proxy secret, real API keys live in the CF proxy
   const authStorage = AuthStorage.inMemory();
   const provider = process.env.IVI_PROVIDER || "groq";
-  authStorage.setRuntimeApiKey(provider, process.env.IVI_PROXY_SECRET || "");
+  authStorage.setRuntimeApiKey(provider, process.env.IVI_PROXY_SECRET || "REDACTED");
 
   const modelRegistry = new ModelRegistry(authStorage);
 
   // Provider switch: IVI_PROVIDER=together|groq (default: groq)
   // All requests route through CF proxy which holds the real API keys
   const proxyUrl = process.env.IVI_PROXY_URL || "https://ivi-proxy.example.workers.dev";
-  const baseModel = provider === "together"
-    ? getModel("together", "moonshotai/Kimi-K2.5")
-    : getModel("groq", "moonshotai/kimi-k2-instruct-0905");
-  const model = {
-    ...baseModel,
-    baseUrl: `${proxyUrl}/v1`,
-    headers: { ...baseModel.headers, "X-Provider": provider },
-  };
+  const model = provider === "together"
+    ? {
+        id: "moonshotai/Kimi-K2.5",
+        name: "Kimi K2.5",
+        api: "openai-completions" as const,
+        provider: "together" as any,
+        baseUrl: `${proxyUrl}/v1`,
+        reasoning: false,
+        input: ["text" as const],
+        cost: { input: 0.5, output: 2.8, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: 262144,
+        maxTokens: 8192,
+        headers: { "X-Provider": "together" },
+      }
+    : {
+        ...getModel("groq", "moonshotai/kimi-k2-instruct-0905"),
+        baseUrl: `${proxyUrl}/v1`,
+        headers: { "X-Provider": "groq" },
+      };
   console.log(`[ivi] Provider: ${provider}, model: ${model.id}, proxy: ${proxyUrl}`);
 
   // Custom resource loader — gives Pi our system prompt directly,
@@ -265,6 +278,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   });
 
   // Inject temperature + K2.5 thinking=false via onPayload hook
+  // Track per-LLM-call latency: onPayload sets timestamp, subscriber logs on first event back
   const originalOnPayload = (s.agent as any)._onPayload;
   (s.agent as any)._onPayload = async (payload: any, mdl: any) => {
     const result = originalOnPayload ? await originalOnPayload(payload, mdl) : payload;
@@ -272,6 +286,11 @@ async function getOrCreateSession(): Promise<AgentSession> {
     if (provider === "together") {
       patched.chat_template_kwargs = { thinking: false };
     }
+    const msgCount = patched.messages?.length || 0;
+    const bodySize = JSON.stringify(patched).length;
+    llmCallNumber++;
+    llmCallFiredAt = Date.now();
+    console.log(`[ivi] LLM #${llmCallNumber} firing: ${msgCount} messages, ~${Math.round(bodySize/1024)}KB body`);
     return patched;
   };
 
@@ -326,7 +345,6 @@ async function processHTTPMessage(
   }
 
   const turnStart = Date.now();
-  let llmRequestTime = Date.now(); // reset before each LLM call
   try {
     const s = await getOrCreateSession();
 
@@ -335,8 +353,29 @@ async function processHTTPMessage(
     let thinkTagBuffer = ""; // buffer to catch <thinking> tags leaked into text
     let insideLeakedThink = false; // true when inside a leaked <thinking>...</thinking> block
 
+    // Per-turn metrics
+    let ttftMs = 0;
+    let totalOutputTokens = 0;
+    let totalInputTokens = 0;
+    let totalCost = 0;
+    let llmCalls = 0;
+    let streamStart = 0; // first text_delta timestamp
+    let streamEnd = 0;   // last text_delta timestamp
+    let lastCallOutputTokens = 0; // output tokens from the text-producing LLM call
+
     // Subscribe to agent events → map to SSE format for Swift
     const unsub = s.subscribe((event) => {
+      // --- Per-LLM-call latency: first event back after onPayload fired ---
+      // try-catch so logging can never break the subscriber
+      try {
+        if (llmCallFiredAt > 0 && (event.type === "message_update" || event.type === "tool_execution_start")) {
+          const latency = Date.now() - llmCallFiredAt;
+          const kind = event.type === "tool_execution_start" ? `tool:${event.toolName}` : "text";
+          console.log(`[ivi] LLM #${llmCallNumber} first response: ${latency}ms (${kind})`);
+          llmCallFiredAt = 0;
+        }
+      } catch (e) { console.error(`[ivi] Latency log error: ${e}`); }
+
       // --- Text streaming ---
       if (event.type === "message_update") {
         const ame = event.assistantMessageEvent;
@@ -348,11 +387,12 @@ async function processHTTPMessage(
 
         if (ame.type === "text_delta") {
           if (firstToken) {
-            const ttft = Date.now() - llmRequestTime;
-            const sinceStart = Date.now() - turnStart;
-            console.log(`[ivi] TTFT: ${ttft}ms (${sinceStart}ms since user message)`);
+            ttftMs = Date.now() - turnStart;
+            streamStart = Date.now();
+            console.log(`[ivi] TTFT: ${ttftMs}ms since user message`);
             firstToken = false;
           }
+          streamEnd = Date.now();
           // Strip leaked <thinking>...</thinking> tags from response text
           let text = ame.delta as string;
           thinkTagBuffer += text;
@@ -390,6 +430,18 @@ async function processHTTPMessage(
         }
       }
 
+      // --- Capture usage from each LLM call ---
+      if (event.type === "message_end") {
+        const msg = event.message as any;
+        if (msg?.role === "assistant" && msg?.usage) {
+          lastCallOutputTokens = msg.usage.output || 0;
+          totalOutputTokens += lastCallOutputTokens;
+          totalInputTokens += msg.usage.input || 0;
+          totalCost += msg.usage.cost?.total || 0;
+          llmCalls++;
+        }
+      }
+
       // --- Tool activity ---
       if (event.type === "tool_execution_start") {
         const summary = toolSummary(
@@ -413,8 +465,6 @@ async function processHTTPMessage(
         } else {
           emit({ type: "tool", name: event.toolName, status: "done" });
         }
-        // Reset LLM timer — next TTFT measures from after tool completes
-        llmRequestTime = Date.now();
         firstToken = true;
       }
     });
@@ -424,7 +474,24 @@ async function processHTTPMessage(
     unsub();
 
     const elapsed = Date.now() - turnStart;
-    console.log(`[ivi] Response complete (${elapsed}ms total)`);
+    const genTime = elapsed - ttftMs;
+    // tok/s = tokens from the text-producing call / actual streaming duration
+    const streamDuration = streamEnd > streamStart ? streamEnd - streamStart : 0;
+    const tokPerSec = streamDuration > 0 ? lastCallOutputTokens / (streamDuration / 1000) : 0;
+
+    const metrics = {
+      type: "metrics" as const,
+      ttft_ms: ttftMs,
+      total_ms: elapsed,
+      stream_ms: streamDuration,
+      output_tokens: totalOutputTokens,
+      input_tokens: totalInputTokens,
+      tok_per_sec: Math.round(tokPerSec * 10) / 10,
+      llm_calls: llmCalls,
+      cost: Math.round(totalCost * 1_000_000) / 1_000_000,
+    };
+    console.log(`[ivi] Turn: TTFT=${ttftMs}ms | ${tokPerSec.toFixed(1)} tok/s | ${totalOutputTokens} tokens (${llmCalls} calls) | stream=${streamDuration}ms | ${elapsed}ms total | $${totalCost.toFixed(4)}`);
+    emit(metrics);
     emit({ type: "done" });
   } catch (err: any) {
     const msg = err.message || String(err);
