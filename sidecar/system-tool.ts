@@ -52,6 +52,12 @@ AUDIO:
   audio input-volume get — get microphone volume
   audio input-volume set <0-100> — set microphone volume
 
+DISPLAY:
+  display get — brightness for all connected displays
+  display set <0-100> — set brightness (auto-targets: external monitor if connected, otherwise built-in)
+  display set <0-100> builtin — set built-in display brightness explicitly
+  display list — list all displays with brightness level and DDC status
+
 SYSTEM:
   system-info — macOS version, CPU, cores, RAM used, disk free, battery level + health + cycles, display resolutions, uptime, thermal state, hostname, IP, top processes by CPU`,
   }),
@@ -61,7 +67,7 @@ export const systemTool: ToolDefinition<typeof SystemParams> = {
   name: "system",
   label: "System Control",
   description:
-    "Native Mac control: audio (volume, devices, mute), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
+    "Native Mac control: audio (volume, devices, mute), display (brightness), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
   promptSnippet: `system: Native Mac control via ivi-system CLI. Use this instead of osascript when possible.
 
 Audio commands:
@@ -73,6 +79,18 @@ Audio commands:
   system({command: 'audio input "MacBook"'}) → switch input (partial name match)
   system({command: "audio input-volume get"}) → microphone volume
   system({command: "audio input-volume set 75"}) → set mic volume
+
+Display commands:
+  system({command: "display get"}) → brightness for all displays
+  system({command: "display set 50"}) → set brightness to 50% (auto-targets external, falls back to built-in)
+  system({command: "display set 50 builtin"}) → set built-in display brightness
+  system({command: "display list"}) → list displays with brightness + DDC status
+
+Display notes:
+- "monitor" or "brightness" without qualifier = external monitor if one is connected, otherwise built-in.
+- "my monitor" = external. "MacBook screen" / "laptop screen" / "built-in" = built-in display.
+- External brightness uses DDC (hardware control). Built-in uses Apple's display API. Both 0-100 range.
+- On M1 HDMI, reads may be unavailable — set works but get may show "unknown". This is normal.
 
 System info:
   system({command: "system-info"}) → full system snapshot: macOS version, CPU, RAM, disk, battery health, displays, uptime, thermal, top processes
