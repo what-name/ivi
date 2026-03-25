@@ -37,7 +37,7 @@ private func runPerlDirect(script: String, lib: String, command: String, args: [
 }
 
 /// Find Perl script and dylib paths relative to our executable.
-private func findPerlPaths() -> (script: String, lib: String)? {
+func findPerlPaths() -> (script: String, lib: String)? {
     let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let execDir = execURL.deletingLastPathComponent()
 

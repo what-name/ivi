@@ -72,6 +72,15 @@ MEDIA:
   media previous — go to previous track
   media seek <seconds> — seek to absolute position in seconds
 
+SPOTIFY:
+  spotify search "<query>" --type track — search tracks (default)
+  spotify search "<query>" --type album — search albums
+  spotify search "<query>" --type artist — search artists
+  spotify search "<query>" --type playlist — search playlists
+  spotify search "<query>" --type show — search podcast shows
+  spotify search "<query>" --type episode — search podcast episodes
+  spotify play <uri> — play a Spotify URI (verifies playback started, returns ok/state)
+
 SYSTEM:
   system-info — macOS version, CPU, cores, RAM used, disk free, battery level + health + cycles, display resolutions, uptime, thermal state, hostname, IP, top processes by CPU`,
   }),
@@ -81,7 +90,7 @@ export const systemTool: ToolDefinition<typeof SystemParams> = {
   name: "system",
   label: "System Control",
   description:
-    "Native Mac control: media (play/pause/skip/seek/info — works with Spotify, Music, YouTube, any app), audio (volume, devices, mute), display (brightness), clipboard (get/set/copy — text, images, files), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
+    "Native Mac control: media (play/pause/skip/seek/info — works with any app), spotify (search catalog + play specific songs/albums/podcasts), audio (volume, devices, mute), display (brightness), clipboard (get/set/copy — text, images, files), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
   promptSnippet: `system: Native Mac control via ivi-system CLI. Use this instead of osascript when possible.
 
 Media commands (works with ANY app — Spotify, Music, YouTube, VLC, etc.):
@@ -95,7 +104,18 @@ Media commands (works with ANY app — Spotify, Music, YouTube, VLC, etc.):
 Media notes:
 - These control whatever app is currently playing via macOS MediaRemote (same as Control Center).
 - "media info" returns JSON. Use it to check what's playing before acting.
-- For Spotify-specific actions (play a specific song), use AppleScript: osascript -e 'tell application "Spotify" to play track "spotify:track:xxx"'
+
+Spotify commands (search catalog + play specific content):
+  system({command: 'spotify search "Yeezus Kanye West" --type album'}) → album results with URIs
+  system({command: 'spotify search "Black Skinhead"'}) → track results (default)
+  system({command: 'spotify search "Joe Rogan" --type show'}) → podcast shows
+  system({command: 'spotify search "Joe Rogan latest" --type episode'}) → podcast episodes
+  system({command: 'spotify play spotify:track:722tgOgdIbNe3BEyLnejw4'}) → plays in Spotify, verifies playback
+
+Spotify notes:
+- Search types: track (default), album, artist, playlist, show, episode.
+- Play verifies playback started and returns JSON with ok field.
+- Track URIs are most reliable. Album/playlist/artist/episode auto-play only if Spotify is already open (the tool handles launching Spotify automatically for non-track URIs).
 
 Audio commands:
   system({command: "audio get"}) → volume, muted, output/input device

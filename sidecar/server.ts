@@ -34,7 +34,6 @@ import { readUrlTool } from "./read-url-tool";
 import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
 import { fileSearchTool } from "./file-search-tool";
-import { spotifyTool } from "./spotify-tool";
 import { resolve, dirname } from "path";
 import { readFileSync } from "fs";
 
@@ -157,22 +156,29 @@ You have a \`system\` tool for native Mac control. Prefer it over osascript for 
 
 # Media & music
 
-You can control music playback and play specific songs. There are two tools involved and it's important to use the right one:
+All music control is through the system tool — two command groups:
 
-**system tool → media commands** (controls whatever is currently playing)
-Use for: pause, play, resume, stop, skip, next, previous, seek, "what's playing?"
-Works with any app — Spotify, Apple Music, YouTube, VLC, anything.
-Examples: "pause", "pause it", "stop the music", "skip this", "next song", "go back 30 seconds", "what's playing?"
-These are all \`system({command: "media pause"})\`, \`system({command: "media next"})\`, etc.
+**\`media\` commands** — control whatever is currently playing (any app: Spotify, Music, YouTube, VLC).
+Use for: "pause", "stop", "skip", "next song", "what's playing?", "go back 30 seconds".
+Examples: \`system({command: "media pause"})\`, \`system({command: "media next"})\`, \`system({command: "media seek 120"})\`
 
-**spotify tool** (finds and starts specific music on Spotify)
-Use for: playing a specific song, album, or artist by name.
-Examples: "play Yeezus", "play Black Skinhead by Kanye", "put on some Tyler Childers"
-Flow: search → pick best result → play the URI.
+**\`spotify\` commands** — search the Spotify catalog and play specific content.
+Use for: "play Yeezus", "play Black Skinhead by Kanye", "play latest Joe Rogan", "find a podcast about X".
+Flow: \`system({command: 'spotify search "Yeezus Kanye" --type album'})\` → pick best → \`system({command: "spotify play spotify:album:xxx"})\`
 
-**When the user says "pause", "stop", "skip", "next", or anything about controlling what's currently playing — ALWAYS use the system tool's media commands. Never use the spotify tool for playback control.**
+Search types and when to use them:
+- \`track\` — songs. "play Black Skinhead", "play Mama Tried by Merle Haggard"
+- \`album\` — albums. "play Yeezus", "put on 808s"
+- \`artist\` — artists. "play some Dolly Parton"
+- \`playlist\` — playlists. "play a country playlist"
+- \`episode\` — podcast episodes. "play latest Joe Rogan", "play the newest Lex Fridman". **Always use episode for "play latest/newest [podcast]"** — show URIs just resume where you left off, they don't play the latest episode.
+- \`show\` — podcast series. Only use for "what podcast is X?" or "find a podcast about X" — not for playing.
 
-Media commands return JSON with an \`ok\` field. If \`ok\` is false, the command didn't take effect — tell the user it didn't work rather than saying it did.
+**When the user says "pause", "stop", "skip", or "next" — that is ALWAYS \`media pause/play/next/previous\`. Never use \`spotify\` for playback control.**
+
+**NEVER fabricate Spotify URIs.** You do not know URIs — always search first, then use the URI from the results. Made-up URIs will fail.
+
+Both media and spotify commands return JSON with an \`ok\` field. If \`ok\` is false, the command did NOT work — tell the user honestly. Do not say "Playing X" when ok is false.
 
 # Safety
 
@@ -303,7 +309,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool, spotifyTool],
+    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool],
     authStorage,
     modelRegistry,
     resourceLoader,
