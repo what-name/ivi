@@ -64,6 +64,14 @@ CLIPBOARD:
   clipboard set "<text>" — copy text to clipboard
   clipboard copy "<path>" — copy a file to clipboard (images paste as images, others as file references)
 
+MEDIA:
+  media info — now-playing JSON: title, artist, album, app, playing (bool), duration (sec), elapsed (sec)
+  media play — resume playback
+  media pause — pause playback
+  media next — skip to next track
+  media previous — go to previous track
+  media seek <seconds> — seek to absolute position in seconds
+
 SYSTEM:
   system-info — macOS version, CPU, cores, RAM used, disk free, battery level + health + cycles, display resolutions, uptime, thermal state, hostname, IP, top processes by CPU`,
   }),
@@ -73,8 +81,21 @@ export const systemTool: ToolDefinition<typeof SystemParams> = {
   name: "system",
   label: "System Control",
   description:
-    "Native Mac control: audio (volume, devices, mute), display (brightness), clipboard (get/set/copy — text, images, files), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
+    "Native Mac control: media (play/pause/skip/seek/info — works with Spotify, Music, YouTube, any app), audio (volume, devices, mute), display (brightness), clipboard (get/set/copy — text, images, files), system info (CPU, RAM, battery, disk, displays, processes). Fast and reliable. Prefer this over osascript for anything it supports.",
   promptSnippet: `system: Native Mac control via ivi-system CLI. Use this instead of osascript when possible.
+
+Media commands (works with ANY app — Spotify, Music, YouTube, VLC, etc.):
+  system({command: "media info"}) → JSON: title, artist, album, app, playing, duration, elapsed
+  system({command: "media play"}) → resume playback
+  system({command: "media pause"}) → pause playback
+  system({command: "media next"}) → next track
+  system({command: "media previous"}) → previous track
+  system({command: "media seek 120"}) → seek to 2:00
+
+Media notes:
+- These control whatever app is currently playing via macOS MediaRemote (same as Control Center).
+- "media info" returns JSON. Use it to check what's playing before acting.
+- For Spotify-specific actions (play a specific song), use AppleScript: osascript -e 'tell application "Spotify" to play track "spotify:track:xxx"'
 
 Audio commands:
   system({command: "audio get"}) → volume, muted, output/input device

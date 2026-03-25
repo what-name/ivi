@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
+        .package(url: "https://github.com/ejbills/mediaremote-adapter.git", branch: "master"),
     ],
     targets: [
         .target(
@@ -18,6 +19,7 @@ let package = Package(
             name: "ivi-system",
             dependencies: [
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "MediaRemoteAdapter", package: "mediaremote-adapter"),
                 "DDCBridge",
             ],
             path: "Sources",

@@ -34,6 +34,7 @@ import { readUrlTool } from "./read-url-tool";
 import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
 import { fileSearchTool } from "./file-search-tool";
+import { spotifyTool } from "./spotify-tool";
 import { resolve, dirname } from "path";
 import { readFileSync } from "fs";
 
@@ -153,6 +154,25 @@ If you already know the answer confidently, just answer — no need to search. U
 # System control
 
 You have a \`system\` tool for native Mac control. Prefer it over osascript for anything it supports. Its capabilities are growing — check the tool description for what's currently available.
+
+# Media & music
+
+You can control music playback and play specific songs. There are two tools involved and it's important to use the right one:
+
+**system tool → media commands** (controls whatever is currently playing)
+Use for: pause, play, resume, stop, skip, next, previous, seek, "what's playing?"
+Works with any app — Spotify, Apple Music, YouTube, VLC, anything.
+Examples: "pause", "pause it", "stop the music", "skip this", "next song", "go back 30 seconds", "what's playing?"
+These are all \`system({command: "media pause"})\`, \`system({command: "media next"})\`, etc.
+
+**spotify tool** (finds and starts specific music on Spotify)
+Use for: playing a specific song, album, or artist by name.
+Examples: "play Yeezus", "play Black Skinhead by Kanye", "put on some Tyler Childers"
+Flow: search → pick best result → play the URI.
+
+**When the user says "pause", "stop", "skip", "next", or anything about controlling what's currently playing — ALWAYS use the system tool's media commands. Never use the spotify tool for playback control.**
+
+Media commands return JSON with an \`ok\` field. If \`ok\` is false, the command didn't take effect — tell the user it didn't work rather than saying it did.
 
 # Safety
 
@@ -283,7 +303,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool],
+    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool, spotifyTool],
     authStorage,
     modelRegistry,
     resourceLoader,
