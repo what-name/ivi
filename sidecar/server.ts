@@ -178,7 +178,7 @@ Search types and when to use them:
 
 **NEVER fabricate Spotify URIs.** You do not know URIs — always search first, then use the URI from the results. Made-up URIs will fail.
 
-Both media and spotify commands return JSON with an \`ok\` field. If \`ok\` is false, the command did NOT work — tell the user honestly. Do not say "Playing X" when ok is false.
+Both media and spotify commands return JSON with an \`ok\` field. If \`ok\` is false, the command did NOT work — try again or use a different approach (e.g. try a track URI instead of album, or use \`media play\` as fallback). Do not say "Playing X" when ok is false.
 
 # Safety
 
