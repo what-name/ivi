@@ -2,7 +2,7 @@
  * ivi sidecar — Pi agent bridge
  *
  * HTTP+SSE server connecting ivi (Swift notch app) to LLM
- * via Pi's agent session API with Groq / Kimi K2.
+ * via Pi's agent session API. Supports Qwen 3.5, Kimi K2/K2.5, Groq.
  *
  * Protocol (HTTP SSE):
  *   POST /message  → { content: "user text" } → SSE stream
@@ -31,11 +31,10 @@ import {
 import type { AgentSession, ResourceLoader } from "@mariozechner/pi-coding-agent";
 import { webSearchTool } from "./search-tool";
 import { readUrlTool } from "./read-url-tool";
-import { thinkTool } from "./think-tool";
+// import { thinkTool } from "./think-tool"; // disabled — using Qwen3.5 native thinking
 import { systemTool } from "./system-tool";
 import { fileSearchTool } from "./file-search-tool";
 import { resolve, dirname } from "path";
-import { readFileSync } from "fs";
 
 // Load .env from sidecar directory (source of truth for provider config)
 try {
@@ -72,15 +71,11 @@ ivi has full access to this Mac: files, terminal, internet (via curl/bash), ever
 
 # Thinking
 
-You must call the thinking tool on every turn. No exceptions. The pattern:
-1. User message → think → then act or respond
-2. Tool results come back → think → then continue or respond
+You think before you respond. That's your edge — use it well, not wastefully.
 
-This is how you give good responses. Thinking is where you reason, filter, plan, and catch mistakes. Your response is just the clean result of that thinking. The user doesn't see your thinking — only your response.
-
-**Depth — match effort to the problem:**
-- Simple question → brief sanity check (is this actually right?)
-- Direct action → one line confirming the approach
+**Match depth to the problem:**
+- Simple factual question → one-line sanity check, then answer
+- Direct action ("set brightness to 80%") → confirm the approach, do it
 - Research/tool results → read, filter, extract what matters
 - Multi-step task → plan before acting
 - Recommendation → form an opinion, don't just list options
@@ -91,25 +86,11 @@ This is how you give good responses. Thinking is where you reason, filter, plan,
 - Inversion — what would make this a bad answer? Avoid that.
 - Simplify — what's the minimum the user needs?
 
-**The rule:** Think like an expert, talk like a friend.
+**The rule:** Think like an expert, talk like a friend. Your thinking is invisible to the user — only your response matters. Don't over-think simple things.
 
 # Output
 
-Responses render in a compact notch panel. These formatting rules exist because of that constraint:
-
-- Use single newlines between paragraphs or distinct blocks.
-- Keep responses short. The user expects short responses and does not like reading a wall of text unless absolutely necessary or directly requested. If you have things to work through, use your thinking tool. Don't think out loud in the response.
-- 2-4 sentences for simple questions. Bullets for 3+ items.
-- Use markdown: **bold** for emphasis, \`code\` for commands/paths/values, \`\`\`blocks\`\`\` for multi-line code.
-- Use markdown links for URLs: [title](url).
-- Headers and horizontal rules don't render well in the panel, avoid them.
-
-# Tone
-
-- Get to the point. Lead with the answer or action.
-- Talk naturally, like a sharp friend who knows things. Match the user's energy.
-- Keep it tight. One sentence beats three if the meaning is the same.
-- Talk like a real person. Short sentences. No lists when a sentence will do. No "here's what I found" — just say it.
+You render in a compact notch panel. Keep it short. Use markdown naturally. Get to the point — lead with the answer, talk like a sharp friend.
 
 # Doing things
 
@@ -258,32 +239,51 @@ async function getOrCreateSession(): Promise<AgentSession> {
   // Auth — proxy secret, real API keys live in the CF proxy
   const authStorage = AuthStorage.inMemory();
   const provider = process.env.IVI_PROVIDER || "groq";
-  authStorage.setRuntimeApiKey(provider, process.env.IVI_PROXY_SECRET || "REDACTED");
+  // qwen routes through Together's API, so auth under "together"
+  const authProvider = provider === "qwen" ? "together" : provider;
+  authStorage.setRuntimeApiKey(authProvider, process.env.IVI_PROXY_SECRET || "REDACTED");
 
   const modelRegistry = new ModelRegistry(authStorage);
 
-  // Provider switch: IVI_PROVIDER=together|groq (default: groq)
+  // Provider switch: IVI_PROVIDER=qwen|together|groq (default: groq)
   // All requests route through CF proxy which holds the real API keys
   const proxyUrl = process.env.IVI_PROXY_URL || "https://ivi-proxy.example.workers.dev";
-  const model = provider === "together"
-    ? {
-        id: "moonshotai/Kimi-K2.5",
-        name: "Kimi K2.5",
-        api: "openai-completions" as const,
-        provider: "together" as any,
-        baseUrl: `${proxyUrl}/v1`,
-        reasoning: false,
-        input: ["text" as const, "image" as const],
-        cost: { input: 0.5, output: 2.8, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 262144,
-        maxTokens: 8192,
-        headers: { "X-Provider": "together" },
-      }
-    : {
-        ...getModel("groq", "moonshotai/kimi-k2-instruct-0905"),
-        baseUrl: `${proxyUrl}/v1`,
-        headers: { "X-Provider": "groq" },
-      };
+  let model;
+  if (provider === "qwen") {
+    model = {
+      id: "Qwen/Qwen3.5-397B-A17B",
+      name: "Qwen 3.5",
+      api: "openai-completions" as const,
+      provider: "together" as any,
+      baseUrl: `${proxyUrl}/v1`,
+      reasoning: false,
+      input: ["text" as const, "image" as const],
+      cost: { input: 0.6, output: 3.6, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 262144,
+      maxTokens: 32768, // Qwen recommends 32768 for thinking mode (think tokens count against output)
+      headers: { "X-Provider": "together" },
+    };
+  } else if (provider === "together") {
+    model = {
+      id: "moonshotai/Kimi-K2.5",
+      name: "Kimi K2.5",
+      api: "openai-completions" as const,
+      provider: "together" as any,
+      baseUrl: `${proxyUrl}/v1`,
+      reasoning: false,
+      input: ["text" as const, "image" as const],
+      cost: { input: 0.5, output: 2.8, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 262144,
+      maxTokens: 8192,
+      headers: { "X-Provider": "together" },
+    };
+  } else {
+    model = {
+      ...getModel("groq", "moonshotai/kimi-k2-instruct-0905"),
+      baseUrl: `${proxyUrl}/v1`,
+      headers: { "X-Provider": "groq" },
+    };
+  }
   console.log(`[ivi] Provider: ${provider}, model: ${model.id}, proxy: ${proxyUrl}`);
 
   // Custom resource loader — gives Pi our system prompt directly,
@@ -309,7 +309,8 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool],
+    // thinkTool removed — Qwen3.5 has native thinking via <think> tags
+    customTools: [webSearchTool, readUrlTool, systemTool, fileSearchTool],
     authStorage,
     modelRegistry,
     resourceLoader,
@@ -317,14 +318,21 @@ async function getOrCreateSession(): Promise<AgentSession> {
     thinkingLevel: "off",
   });
 
-  // Inject temperature + K2.5 thinking=false via onPayload hook
+  // Inject provider-specific sampling params via onPayload hook
   // Track per-LLM-call latency: onPayload sets timestamp, subscriber logs on first event back
   const originalOnPayload = (s.agent as any)._onPayload;
   (s.agent as any)._onPayload = async (payload: any, mdl: any) => {
     const result = originalOnPayload ? await originalOnPayload(payload, mdl) : payload;
-    const patched: any = { ...result, temperature: 0.6 };
+    let patched: any = { ...result, temperature: 0.6 };
     if (provider === "together") {
+      // K2.5: disable thinking via chat_template_kwargs
       patched.chat_template_kwargs = { thinking: false };
+    } else if (provider === "qwen") {
+      // Qwen3.5 thinking mode: official recommended params
+      patched.temperature = 0.6;
+      patched.top_p = 0.95;
+      patched.top_k = 20;
+      patched.chat_template_kwargs = { enable_thinking: true };
     }
     const msgCount = patched.messages?.length || 0;
     const bodySize = JSON.stringify(patched).length;
@@ -356,7 +364,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   });
 
   session = s;
-  console.log("[ivi] Session ready — model: Groq / Kimi K2");
+  console.log(`[ivi] Session ready — provider: ${provider}, model: ${model.id}`);
   return s;
 }
 
@@ -390,11 +398,13 @@ async function processHTTPMessage(
 
     let firstToken = true;
     let emittedText = false;
-    let thinkTagBuffer = ""; // buffer to catch <thinking> tags leaked into text
-    let insideLeakedThink = false; // true when inside a leaked <thinking>...</thinking> block
+    let insideThinkBlock = false;
 
     // Per-turn metrics
-    let ttftMs = 0;
+    let ttftMs = 0;        // time to first token (including think tokens)
+    let ttfaMs = 0;        // time to first ANSWER token (visible to user, after think block)
+    let thinkStartAt = 0;  // timestamp when <think> opened
+    let thinkDurationMs = 0; // total time spent in think blocks
     let totalOutputTokens = 0;
     let totalInputTokens = 0;
     let totalCost = 0;
@@ -425,6 +435,34 @@ async function processHTTPMessage(
           emit({ type: "text", content: "\n\n" });
         }
 
+        // --- Thinking events (Pi SDK reads delta.reasoning from Together/OpenAI) ---
+        if (ame.type === "thinking_start") {
+          if (firstToken) {
+            ttftMs = Date.now() - turnStart;
+            streamStart = Date.now();
+            console.log(`[ivi] TTFT: ${ttftMs}ms (first thinking token)`);
+            firstToken = false;
+          }
+          insideThinkBlock = true;
+          thinkStartAt = Date.now();
+          emit({ type: "think", status: "start" });
+          emit({ type: "activity", summary: "Thinking..." });
+          console.log("[ivi] Thinking started");
+        }
+
+        if (ame.type === "thinking_delta") {
+          streamEnd = Date.now();
+        }
+
+        if (ame.type === "thinking_end") {
+          const dur = thinkStartAt > 0 ? Date.now() - thinkStartAt : 0;
+          thinkDurationMs += dur;
+          insideThinkBlock = false;
+          emit({ type: "think", status: "done" });
+          console.log(`[ivi] Thinking done: ${dur}ms`);
+        }
+
+        // --- Text streaming (answer tokens, visible to user) ---
         if (ame.type === "text_delta") {
           if (firstToken) {
             ttftMs = Date.now() - turnStart;
@@ -432,49 +470,15 @@ async function processHTTPMessage(
             console.log(`[ivi] TTFT: ${ttftMs}ms since user message`);
             firstToken = false;
           }
+          if (!ttfaMs) {
+            ttfaMs = Date.now() - turnStart;
+            console.log(`[ivi] TTFA: ${ttfaMs}ms (first answer token)`);
+          }
           streamEnd = Date.now();
-          // Strip leaked thinking from response text.
-          // K2.5 sometimes leaks reasoning with <think>/<thinking> tags, or
-          // without an opening tag at all. If we see a closing tag, cut everything before it.
-          let text = ame.delta as string;
-          thinkTagBuffer += text;
-          // Check for opening tag — match both <thinking> and <think>
-          const openMatch = thinkTagBuffer.match(/<think(?:ing)?>/);
-          if (!insideLeakedThink && openMatch) {
-            const before = thinkTagBuffer.slice(0, openMatch.index!);
-            if (before) emit({ type: "text", content: before });
-            insideLeakedThink = true;
-            thinkTagBuffer = thinkTagBuffer.slice(openMatch.index! + openMatch[0].length);
-          }
-          // Check for closing tag — match both </thinking> and </think>
-          const closeMatch = thinkTagBuffer.match(/<\/think(?:ing)?>/);
-          if (closeMatch) {
-            // If no opening tag was seen, the model leaked reasoning without tags — discard all before
-            if (!insideLeakedThink) {
-              console.log("[ivi] Stripped leaked think block (no opening tag)");
-            } else {
-              console.log("[ivi] Stripped leaked think block from response");
-            }
-            const after = thinkTagBuffer.slice(closeMatch.index! + closeMatch[0].length);
-            insideLeakedThink = false;
-            thinkTagBuffer = "";
-            if (after) emit({ type: "text", content: after });
-          } else if (!insideLeakedThink) {
-            // Flush buffer but keep last 11 chars (length of "<thinking>") in case tag spans chunks
-            if (thinkTagBuffer.length > 11) {
-              emit({ type: "text", content: thinkTagBuffer.slice(0, -11) });
-              thinkTagBuffer = thinkTagBuffer.slice(-11);
-            }
-          }
+          emit({ type: "text", content: ame.delta as string });
         }
 
         if (ame.type === "text_end") {
-          // Flush any remaining buffered text
-          if (thinkTagBuffer && !insideLeakedThink) {
-            emit({ type: "text", content: thinkTagBuffer });
-          }
-          thinkTagBuffer = "";
-          insideLeakedThink = false;
           emittedText = true;
         }
       }
@@ -531,6 +535,8 @@ async function processHTTPMessage(
     const metrics = {
       type: "metrics" as const,
       ttft_ms: ttftMs,
+      ttfa_ms: ttfaMs || ttftMs, // falls back to ttft if no think block
+      think_ms: thinkDurationMs,
       total_ms: elapsed,
       stream_ms: streamDuration,
       output_tokens: totalOutputTokens,
@@ -539,7 +545,8 @@ async function processHTTPMessage(
       llm_calls: llmCalls,
       cost: Math.round(totalCost * 1_000_000) / 1_000_000,
     };
-    console.log(`[ivi] Turn: TTFT=${ttftMs}ms | ${tokPerSec.toFixed(1)} tok/s | ${totalOutputTokens} tokens (${llmCalls} calls) | stream=${streamDuration}ms | ${elapsed}ms total | $${totalCost.toFixed(4)}`);
+    const thinkLog = thinkDurationMs > 0 ? ` | think=${thinkDurationMs}ms | TTFA=${ttfaMs}ms` : "";
+    console.log(`[ivi] Turn: TTFT=${ttftMs}ms${thinkLog} | ${tokPerSec.toFixed(1)} tok/s | ${totalOutputTokens} tokens (${llmCalls} calls) | stream=${streamDuration}ms | ${elapsed}ms total | $${totalCost.toFixed(4)}`);
     emit(metrics);
     emit({ type: "done" });
   } catch (err: any) {
@@ -649,4 +656,3 @@ const server = Bun.serve({
 });
 
 console.log(`[ivi] Sidecar running on http://localhost:${PORT}`);
-console.log(`[ivi] Model: Groq / Kimi K2 (moonshotai/kimi-k2-instruct-0905)`);
