@@ -109,7 +109,11 @@ final class NotchManager: ObservableObject {
         }
 
         // Auto-reset stale conversations so ivi feels fresh
+        let elapsed = Date().timeIntervalSince(NotchState.shared.lastInteractionTime)
+        let msgCount = NotchState.shared.messages.count
+        print("[ivi-swift] Stale check: \(Int(elapsed))s since last interaction, \(msgCount) messages, isStale=\(NotchState.shared.isStale)")
         if NotchState.shared.isStale {
+            print("[ivi-swift] Resetting — conversation stale after \(Int(elapsed))s")
             NotchState.shared.newConversation()
         } else {
             NotchState.shared.inputText = ""

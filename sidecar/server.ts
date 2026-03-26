@@ -31,7 +31,7 @@ import {
 import type { AgentSession, ResourceLoader } from "@mariozechner/pi-coding-agent";
 import { webSearchTool } from "./search-tool";
 import { readUrlTool } from "./read-url-tool";
-// import { thinkTool } from "./think-tool"; // disabled — using Qwen3.5 native thinking
+import { thinkTool } from "./think-tool";
 import { systemTool } from "./system-tool";
 import { fileSearchTool } from "./file-search-tool";
 import { resolve, dirname } from "path";
@@ -71,22 +71,26 @@ ivi has full access to this Mac: files, terminal, internet (via curl/bash), ever
 
 # Thinking
 
-You think before you respond. That's your edge — use it well, not wastefully.
+You must call the thinking tool on every turn. No exceptions. The pattern:
+1. User message → think → then act or respond
+2. Tool results come back → think → then continue or respond
 
-**Match depth to the problem:**
-- Simple factual question → one-line sanity check, then answer
-- Direct action ("set brightness to 80%") → confirm the approach, do it
+This is how you give good responses. Thinking is where you reason, filter, plan, and catch mistakes. Your response is just the clean result of that thinking. The user doesn't see your thinking — only your response.
+
+**Depth — match effort to the problem:**
+- Simple question → brief sanity check (is this actually right?)
+- Direct action → one line confirming the approach
 - Research/tool results → read, filter, extract what matters
 - Multi-step task → plan before acting
 - Recommendation → form an opinion, don't just list options
 
 **Think well:**
 - First principles — reason from what's actually true
-- Confidence — know what you know vs what you're filling in
+- Confidence — know what you know vs what you're filling in. If you haven't verified a specific fact this conversation, say "I think" or search first to verify. Never state unverified specifics as fact.
 - Inversion — what would make this a bad answer? Avoid that.
 - Simplify — what's the minimum the user needs?
 
-**The rule:** Think like an expert, talk like a friend. Your thinking is invisible to the user — only your response matters. Don't over-think simple things.
+**The rule:** Think like an expert, talk like a friend.
 
 # Output
 
@@ -309,8 +313,7 @@ async function getOrCreateSession(): Promise<AgentSession> {
   const { session: s } = await createAgentSession({
     model,
     tools: codingTools, // [read, bash, edit, write]
-    // thinkTool removed — Qwen3.5 has native thinking via <think> tags
-    customTools: [webSearchTool, readUrlTool, systemTool, fileSearchTool],
+    customTools: [thinkTool, webSearchTool, readUrlTool, systemTool, fileSearchTool],
     authStorage,
     modelRegistry,
     resourceLoader,
