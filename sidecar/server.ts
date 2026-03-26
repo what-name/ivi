@@ -370,6 +370,8 @@ async function getOrCreateSession(): Promise<AgentSession> {
 
 // Serialize — only one agent turn at a time
 let httpProcessing = false;
+let lastMessageTime = Date.now();
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 
 async function processHTTPMessage(
   content: string,
@@ -394,6 +396,13 @@ async function processHTTPMessage(
 
   const turnStart = Date.now();
   try {
+    // Auto-reset if conversation went stale
+    if (session && Date.now() - lastMessageTime > INACTIVITY_TIMEOUT_MS) {
+      console.log(`[ivi] Inactivity timeout (${Math.round((Date.now() - lastMessageTime) / 1000)}s) — starting fresh session`);
+      await resetConversation();
+    }
+    lastMessageTime = Date.now();
+
     const s = await getOrCreateSession();
 
     let firstToken = true;

@@ -108,8 +108,12 @@ final class NotchManager: ObservableObject {
             return
         }
 
-        // Don't reset messages — keep conversation visible across open/close
-        NotchState.shared.inputText = ""
+        // Auto-reset stale conversations so ivi feels fresh
+        if NotchState.shared.isStale {
+            NotchState.shared.newConversation()
+        } else {
+            NotchState.shared.inputText = ""
+        }
 
         let newNotch = DynamicNotch(
             hoverBehavior: [],

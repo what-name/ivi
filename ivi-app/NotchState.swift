@@ -22,7 +22,18 @@ class NotchState: ObservableObject {
     @Published var activitySummaries: [String] = []
     @Published var isRecording: Bool = false
 
-    /// Activities buffered while tool is running — promoted to activitySummaries when text arrives
+    /// Last time the user or assistant interacted — used for inactivity auto-reset
+    private(set) var lastInteractionTime: Date = Date()
+
+    /// Seconds of inactivity before a fresh session starts on next open
+    private let inactivityTimeout: TimeInterval = 10 * 60 // 10 minutes
+
+    /// True when the conversation is stale and should be reset
+    var isStale: Bool {
+        !messages.isEmpty && Date().timeIntervalSince(lastInteractionTime) > inactivityTimeout
+    }
+
+    /// Activities buffered while tool is running — promoted to activitySummaries when text arrived
     private var pendingActivities: [String] = []
 
     var hasMessages: Bool { !messages.isEmpty || isStreaming }
@@ -66,6 +77,7 @@ class NotchState: ObservableObject {
                 self.isStreaming = false
                 self.activeTool = nil
                 self.shouldFocusInput = true
+                self.lastInteractionTime = Date()
             }
         }
 
@@ -162,6 +174,7 @@ class NotchState: ObservableObject {
         }
 
         // Add user message
+        lastInteractionTime = Date()
         messages.append(Message(role: "user", content: query))
         inputText = ""
         isLoading = true
