@@ -5,3 +5,5 @@ DerivedData/
 *.xcscmblueprint
 sidecar/node_modules/
 sidecar/.env
+website/node_modules/
+website/.astro/
