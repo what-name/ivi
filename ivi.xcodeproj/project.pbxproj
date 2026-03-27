@@ -18,6 +18,7 @@
 		46926950916D82089FAC5BA3 /* DynamicNotchStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1923CD2512B661D34457816 /* DynamicNotchStyle.swift */; };
 		4891F165A0CE6B903CA54DBC /* NotchPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E404342CB16B438491CB798 /* NotchPanel.swift */; };
 		4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */; };
+		64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879BA2208D5D008359B626B6 /* ScreenContext.swift */; };
 		741BDF40B57DA62DFD9A7C58 /* DynamicNotchInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80C30EF15F155DD503A0719 /* DynamicNotchInfo.swift */; };
 		810C8CD3BC2F87E7D7ABB02F /* DynamicNotchControllable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E580CFFF1DF3537B702113D /* DynamicNotchControllable.swift */; };
 		812BD38F156660C91E64CAA8 /* NotchShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C0416B26DD1E33C5CF7573 /* NotchShape.swift */; };
@@ -47,6 +48,7 @@
 		70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidecarService.swift; sourceTree = "<group>"; };
 		78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
 		84CC27FCB653FD9E61C4A36D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		879BA2208D5D008359B626B6 /* ScreenContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenContext.swift; sourceTree = "<group>"; };
 		99560013A59C449FB235F7D3 /* NSScreen+Notch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSScreen+Notch.swift"; sourceTree = "<group>"; };
 		9CC8AF7940B5CF715A07DE63 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		BCDCD3950E2CF0B5DD78CADA /* NotchGlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchGlow.swift; sourceTree = "<group>"; };
@@ -125,6 +127,7 @@
 				1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */,
 				08A36697CB43483BFF79C013 /* NotchState.swift */,
 				D144AC48C4CBCC8C6787986A /* NotchViews.swift */,
+				879BA2208D5D008359B626B6 /* ScreenContext.swift */,
 				3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */,
 				70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */,
 				2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */,
@@ -217,6 +220,7 @@
 				BEC8993B542E45535513E17A /* NotchState.swift in Sources */,
 				4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */,
 				424B064F37F97195790D4B02 /* NotchViews.swift in Sources */,
+				64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */,
 				E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */,
 				9620655004D37A4BBCB05A01 /* SidecarService.swift in Sources */,
 				DADCC88007132BFC45AF248F /* VisualEffectView.swift in Sources */,

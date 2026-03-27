@@ -22,6 +22,10 @@ class NotchState: ObservableObject {
     @Published var activitySummaries: [String] = []
     @Published var isRecording: Bool = false
 
+    /// Screen capture task — started on first keystroke or Control press, awaited at submit
+    private var screenCaptureTask: Task<ScreenCaptureResult?, Never>?
+    private var hasStartedCapture: Bool = false
+
     /// Last time the user or assistant interacted — used for inactivity auto-reset
     private(set) var lastInteractionTime: Date = Date()
 
@@ -137,6 +141,9 @@ class NotchState: ObservableObject {
         activeTool = nil
         activitySummaries = []
         pendingActivities = []
+        screenCaptureTask?.cancel()
+        screenCaptureTask = nil
+        hasStartedCapture = false
     }
 
     /// Stops streaming state without wiping conversation history
@@ -160,7 +167,19 @@ class NotchState: ObservableObject {
         activeTool = nil
         activitySummaries = []
         pendingActivities = []
+        screenCaptureTask?.cancel()
+        screenCaptureTask = nil
+        hasStartedCapture = false
         sidecar.newConversation()
+    }
+
+    /// Start screen context capture in background. Called on first keystroke or Control press.
+    func startScreenCapture() {
+        guard !hasStartedCapture else { return }
+        hasStartedCapture = true
+        screenCaptureTask = Task.detached(priority: .userInitiated) {
+            return ScreenContext.capture()
+        }
     }
 
     func submit() {
@@ -181,7 +200,19 @@ class NotchState: ObservableObject {
         isStreaming = true
         streamingText = ""
 
-        // Send via sidecar
-        sidecar.sendMessage(query)
+        // Start capture if not already running (paste+enter edge case)
+        if !hasStartedCapture { startScreenCapture() }
+        let captureTask = self.screenCaptureTask
+        self.screenCaptureTask = nil
+        self.hasStartedCapture = false
+
+        // Await capture result then send via sidecar
+        Task { @MainActor in
+            let result = await captureTask?.value
+            sidecar.sendMessage(query,
+                screenContext: result?.context,
+                screenFingerprint: result?.fingerprint,
+                screenBreadcrumb: result?.breadcrumb)
+        }
     }
 }

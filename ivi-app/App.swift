@@ -324,6 +324,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Ignore if already tracking
         guard controlDownTime == nil else { return }
         controlDownTime = Date()
+        NotchState.shared.startScreenCapture()
 
         // After hold threshold, start recording
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold) { [weak self] in

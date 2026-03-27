@@ -114,6 +114,11 @@ struct NotchExpandedView: View {
                     .onSubmit {
                         state.submit()
                     }
+                    .onChange(of: state.inputText) { oldValue, newValue in
+                        if oldValue.isEmpty && !newValue.isEmpty {
+                            state.startScreenCapture()
+                        }
+                    }
 
                 if state.isLoading {
                     LoadingSpinner()

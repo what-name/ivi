@@ -63,27 +63,36 @@ final class SidecarService: ObservableObject {
         }
     }
 
-    func sendMessage(_ content: String) {
+    func sendMessage(_ content: String, screenContext: String? = nil,
+                     screenFingerprint: String? = nil, screenBreadcrumb: String? = nil) {
         iviLog("SEND: \(content.prefix(60))")
+        if let sc = screenContext {
+            iviLog("Screen context: \(sc.count) chars")
+        }
 
         // Cancel any in-flight request first — prevents concurrent session corruption
         currentTask?.cancel()
 
         // Fire HTTP POST on a background task — stream SSE response back to main
         currentTask = Task.detached(priority: .userInitiated) {
-            await self.doHTTPSend(content)
+            await self.doHTTPSend(content, screenContext: screenContext,
+                                  screenFingerprint: screenFingerprint, screenBreadcrumb: screenBreadcrumb)
         }
     }
 
-    private func doHTTPSend(_ content: String) async {
+    private func doHTTPSend(_ content: String, screenContext: String? = nil,
+                            screenFingerprint: String? = nil, screenBreadcrumb: String? = nil) async {
         let url = sidecarBase.appendingPathComponent("message")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 600 // 10 min — ivi multi-tool tasks can be long
 
-        let body = try? JSONSerialization.data(withJSONObject: ["content": content])
-        request.httpBody = body
+        var bodyDict: [String: Any] = ["content": content]
+        if let sc = screenContext { bodyDict["screenContext"] = sc }
+        if let sf = screenFingerprint { bodyDict["screenFingerprint"] = sf }
+        if let sb = screenBreadcrumb { bodyDict["screenBreadcrumb"] = sb }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)

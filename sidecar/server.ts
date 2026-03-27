@@ -235,6 +235,10 @@ let session: AgentSession | null = null;
 let llmCallFiredAt = 0; // set in onPayload, read in subscriber
 let llmCallNumber = 0;  // monotonic counter for log correlation
 
+// Screen awareness state
+let currentScreenContext: string | null = null;
+let lastScreenFingerprint: string | null = null;
+
 async function getOrCreateSession(): Promise<AgentSession> {
   if (session) return session;
 
@@ -337,6 +341,21 @@ async function getOrCreateSession(): Promise<AgentSession> {
       patched.top_k = 20;
       patched.chat_template_kwargs = { enable_thinking: true };
     }
+    // Inject ephemeral screen context into the last user message
+    if (currentScreenContext && patched.messages?.length) {
+      const msgs = [...patched.messages];
+      const lastUserIdx = msgs.findLastIndex((m: any) => m.role === "user");
+      if (lastUserIdx >= 0) {
+        const orig = msgs[lastUserIdx];
+        const origContent = typeof orig.content === "string"
+          ? orig.content : JSON.stringify(orig.content);
+        msgs[lastUserIdx] = { ...orig,
+          content: `[Screen context — what the user is currently looking at]\n${currentScreenContext}\n---\n${origContent}`
+        };
+        patched = { ...patched, messages: msgs };
+      }
+    }
+
     const msgCount = patched.messages?.length || 0;
     const bodySize = JSON.stringify(patched).length;
     llmCallNumber++;
@@ -378,6 +397,9 @@ const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 
 async function processHTTPMessage(
   content: string,
+  screenContext: string | null,
+  screenFingerprint: string | null,
+  screenBreadcrumb: string | null,
   controller: ReadableStreamDefaultController,
   encoder: TextEncoder,
 ) {
@@ -534,9 +556,26 @@ async function processHTTPMessage(
       }
     });
 
-    console.log(`[ivi] User: ${content.substring(0, 80)}`);
-    await s.prompt(content);
+    // Screen awareness: store context for onPayload injection
+    currentScreenContext = screenContext;
+    if (screenContext) {
+      console.log(`[ivi] Screen context: ${screenContext.length} chars`);
+    }
+
+    // Breadcrumb: when screen changes, prepend short note to user message
+    let promptContent = content;
+    if (screenFingerprint && screenFingerprint !== lastScreenFingerprint) {
+      if (screenBreadcrumb) {
+        promptContent = `[${screenBreadcrumb}]\n${promptContent}`;
+        console.log(`[ivi] Screen changed: ${screenBreadcrumb}`);
+      }
+      lastScreenFingerprint = screenFingerprint;
+    }
+
+    console.log(`[ivi] User: ${promptContent.substring(0, 80)}`);
+    await s.prompt(promptContent);
     unsub();
+    currentScreenContext = null; // Clear after turn completes
 
     const elapsed = Date.now() - turnStart;
     const genTime = elapsed - ttftMs;
@@ -586,6 +625,8 @@ async function processHTTPMessage(
 
 async function resetConversation() {
   console.log("[ivi] New conversation");
+  lastScreenFingerprint = null;
+  currentScreenContext = null;
   if (session) {
     try {
       session.agent.clearMessages();
@@ -611,7 +652,12 @@ const server = Bun.serve({
 
     // POST /message — send a message and stream response via SSE
     if (req.method === "POST" && url.pathname === "/message") {
-      const body = (await req.json()) as { content: string };
+      const body = (await req.json()) as {
+        content: string;
+        screenContext?: string;
+        screenFingerprint?: string;
+        screenBreadcrumb?: string;
+      };
       if (!body.content) {
         return new Response("Missing content", { status: 400 });
       }
@@ -621,7 +667,7 @@ const server = Bun.serve({
       const stream = new ReadableStream({
         start(controller) {
           const encoder = new TextEncoder();
-          processHTTPMessage(body.content, controller, encoder);
+          processHTTPMessage(body.content, body.screenContext || null, body.screenFingerprint || null, body.screenBreadcrumb || null, controller, encoder);
         },
       });
 
