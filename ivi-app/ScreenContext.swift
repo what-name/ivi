@@ -58,6 +58,7 @@ enum ScreenContext {
         let start = CFAbsoluteTimeGetCurrent()
 
         guard let target = findTargetApp() else { return nil }
+        let otherApps = listVisibleApps(excluding: target.name)
 
         let app = AXUIElementCreateApplication(target.pid)
         // Activate AX tree (no sleep — apps are already warm in practice)
@@ -153,7 +154,8 @@ enum ScreenContext {
             cursorContext: cursorContext,
             tabs: tabs,
             headings: headings,
-            pageContent: pageContent
+            pageContent: pageContent,
+            otherApps: otherApps
         )
 
         // Fingerprint: app + url/title + first 100 chars of content
@@ -179,43 +181,49 @@ enum ScreenContext {
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return nil }
 
-        // Log all layer-0 windows for debugging z-order issues
-        var debugEntries: [String] = []
-        var selectedApp: (name: String, title: String, pid: pid_t)? = nil
-
         for w in list {
             guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
             guard let pid = w[kCGWindowOwnerPID as String] as? pid_t else { continue }
             let name = w[kCGWindowOwnerName as String] as? String ?? "Unknown"
-            let title = w[kCGWindowName as String] as? String ?? ""
-            let alpha = w[kCGWindowAlpha as String] as? CGFloat ?? 1.0
-            let bounds = w[kCGWindowBounds as String] as? [String: CGFloat]
-            let bw = bounds?["Width"] ?? 0
-            let bh = bounds?["Height"] ?? 0
-            let by = bounds?["Y"] ?? 0
-            let screen = by >= 0 ? "MB" : "MON"
 
-            let entry = "\(name)[\(screen)] \"\(title.prefix(25))\" \(Int(bw))x\(Int(bh)) a=\(alpha)"
-            debugEntries.append(entry)
-
-            // Selection logic
-            guard selectedApp == nil else { continue } // already found our target
+            // Skip ivi
             if name == "ivi" { continue }
-            if alpha == 0 { continue }
-            if bw * bh < 10000 { continue }
-            if name == "Finder" && title.isEmpty { continue }
 
-            selectedApp = (name, title, pid)
+            // Skip invisible
+            if let alpha = w[kCGWindowAlpha as String] as? CGFloat, alpha == 0 { continue }
+
+            // Skip tiny windows
+            if let bounds = w[kCGWindowBounds as String] as? [String: CGFloat],
+               let bw = bounds["Width"], let bh = bounds["Height"],
+               bw * bh < 10000 { continue }
+
+            let title = w[kCGWindowName as String] as? String ?? ""
+
+            return (name, title, pid)
         }
+        return nil
+    }
 
-        iviSwiftLog("findTargetApp layer-0 z-order: \(debugEntries.joined(separator: " > "))")
-        if let sel = selectedApp {
-            iviSwiftLog("findTargetApp selected: \(sel.name) \"\(sel.title)\" pid=\(sel.pid)")
-        } else {
-            iviSwiftLog("findTargetApp: no suitable window found")
+    // MARK: - Visible apps list
+
+    private static func listVisibleApps(excluding targetName: String) -> [String] {
+        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return [] }
+
+        var seen = Set<String>()
+        var apps: [String] = []
+        for w in list {
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+            let name = w[kCGWindowOwnerName as String] as? String ?? "Unknown"
+            if name == "ivi" || name == targetName || seen.contains(name) { continue }
+            if let alpha = w[kCGWindowAlpha as String] as? CGFloat, alpha == 0 { continue }
+            if let bounds = w[kCGWindowBounds as String] as? [String: CGFloat],
+               let bw = bounds["Width"], let bh = bounds["Height"],
+               bw * bh < 10000 { continue }
+            seen.insert(name)
+            apps.append(name)
         }
-
-        return selectedApp
+        return apps
     }
 
     // MARK: - BFS helpers
@@ -574,12 +582,14 @@ enum ScreenContext {
         cursorContext: String?,
         tabs: [String],
         headings: [String],
-        pageContent: String
+        pageContent: String,
+        otherApps: [String] = []
     ) -> String {
         var out = ""
 
         out += "App: \(appName)\n"
         if !windowTitle.isEmpty { out += "Window: \(windowTitle)\n" }
+        if !otherApps.isEmpty { out += "Also open: \(otherApps.joined(separator: ", "))\n" }
         if let url = url { out += "URL: \(url)\n" }
         if let sel = selectedText, !sel.isEmpty {
             out += "Selected: \(sel)\n"
