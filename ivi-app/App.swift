@@ -11,7 +11,7 @@ struct iviApp: App {
 
     var body: some Scene {
         Settings {
-            EmptyView()
+            SettingsView()
         }
     }
 }
@@ -37,7 +37,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Toggle (Control)", action: #selector(toggleNotch), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Quit ivi", action: #selector(quitApp), keyEquivalent: "q"))
         statusItem?.menu = menu
 
         requestAccessibilityIfNeeded()
@@ -243,15 +245,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Hotkey
 
-    /// Track Control key hold state for push-to-talk
+    /// Track hotkey hold state for push-to-talk
     private var controlDownTime: Date?
     private var isVoiceRecording = false
-    private static let holdThreshold: TimeInterval = 0.2 // 200ms
-    /// Whether Control is being held as our hotkey (not as a modifier for Ctrl+C etc.)
+    /// Minimum hold duration to keep a recording. Below this = tap (toggle notch), discard audio.
+    /// For modifier-only hotkeys, Hex uses 0.3s to avoid OS shortcut conflicts.
+    /// For key+modifier hotkeys, 0.2s is fine. We use 0.2s since Control has few OS conflicts.
+    private static let minimumKeyTime: TimeInterval = 0.2
+    /// Whether the hotkey is being held (not as a modifier for Ctrl+C etc.)
     /// Accessed only from the event tap's runloop thread, so no synchronization needed.
     nonisolated(unsafe) private static var controlActive = false
-    /// Set to true if any key is pressed while Control is held — means user is doing Ctrl+something
+    /// Set to true if combo detected within threshold — dirty state.
+    /// All input ignored until full release, preventing accidental re-triggering.
     nonisolated(unsafe) private static var controlCancelled = false
+    /// Timestamp when hotkey was pressed — accessible from event tap callback
+    /// to decide whether combo keys should cancel (early) or be ignored (established recording).
+    nonisolated(unsafe) private static var hotkeyDownTimestamp: Date?
+    /// Track physical Fn key state separately — maskSecondaryFn is also set by arrow keys,
+    /// so we check keyCode == kVK_Function (0x3F) to distinguish real Fn presses.
 
     private func requestAccessibilityIfNeeded() {
         let trusted = AXIsProcessTrustedWithOptions(
@@ -260,75 +271,200 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         logger.info("Accessibility trusted: \(trusted)")
     }
 
+    /// Set of modifier keyCodes currently physically held — tracked by the event tap.
+    nonisolated(unsafe) private static var heldModifierKeyCodes: Set<Int> = []
+
+    /// Whether ALL required modifier keyCodes are currently held, and no extras.
+    private static func hotkeyModifiersMatch() -> Bool {
+        let required = HotkeyStore.modifierKeyCodes
+        // All required must be held
+        guard required.isSubset(of: heldModifierKeyCodes) else { return false }
+        // No extra modifiers held
+        let extras = heldModifierKeyCodes.subtracting(required)
+        return extras.isEmpty
+    }
+
+    /// Whether any required modifier keyCode is no longer held.
+    private static func hotkeyModifiersReleased() -> Bool {
+        let required = HotkeyStore.modifierKeyCodes
+        return !required.isSubset(of: heldModifierKeyCodes)
+    }
+
+    /// Whether extra (non-required) modifier keyCodes are held.
+    private static func hasExtraModifiers() -> Bool {
+        let required = HotkeyStore.modifierKeyCodes
+        let extras = heldModifierKeyCodes.subtracting(required)
+        return !extras.isEmpty
+    }
+
+    /// Whether the configured hotkey includes a regular key (not just modifiers).
+    private static func hotkeyHasKey() -> Bool {
+        HotkeyStore.keyCode >= 0
+    }
+
     private func setupEventTap() {
-        // Listen for keyDown (to detect Ctrl+key combos) and flagsChanged (Control press/release)
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        // Active tap: can consume hotkey events (prevents emoji picker for Fn, etc.)
+        // Also listen for keyUp to properly detect key+modifier hotkey release
+        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
+            | (1 << CGEventType.flagsChanged.rawValue)
 
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let refcon = refcon {
-                    let tap = Unmanaged<AnyObject>.fromOpaque(refcon).takeUnretainedValue() as! CFMachPort
-                    CGEvent.tapEnable(tap: tap, enable: true)
+                    let delegate = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
+                    if let tap = delegate.eventTap {
+                        CGEvent.tapEnable(tap: tap, enable: true)
+                        logger.info("Event tap re-enabled after \(type == .tapDisabledByTimeout ? "timeout" : "user input")")
+                    }
                 }
                 return Unmanaged.passUnretained(event)
             }
 
-            let flags = event.flags
+            var consumed = false
 
+            // Track held modifier keyCodes on every flagsChanged
             if type == .flagsChanged {
-                let controlDown = flags.contains(.maskControl)
-                let otherModifiers = flags.contains(.maskCommand) || flags.contains(.maskAlternate) || flags.contains(.maskShift)
+                let kc = Int(event.getIntegerValueField(.keyboardEventKeycode))
+                if HotkeyStore.isModifier(kc) {
+                    // Check device-specific flag to determine press vs release
+                    let devFlag = HotkeyStore.deviceFlag(for: kc)
+                    let genFlag = HotkeyStore.genericFlag(for: kc)
+                    let isDown: Bool
+                    if devFlag != 0 {
+                        isDown = (event.flags.rawValue & devFlag) != 0
+                    } else {
+                        // fn key — use generic flag
+                        isDown = event.flags.contains(genFlag)
+                    }
+                    if isDown {
+                        AppDelegate.heldModifierKeyCodes.insert(kc)
+                    } else {
+                        AppDelegate.heldModifierKeyCodes.remove(kc)
+                    }
+                }
+            }
 
-                if controlDown && !otherModifiers && !AppDelegate.controlActive {
-                    // Control just pressed alone — start tracking
-                    AppDelegate.controlActive = true
-                    AppDelegate.controlCancelled = false
-                    DispatchQueue.main.async {
-                        AppDelegate.shared?.handleControlDown()
-                    }
-                } else if controlDown && otherModifiers && AppDelegate.controlActive && !AppDelegate.controlCancelled {
-                    // Control still held but another modifier added (e.g. Ctrl+Option for Magnet) — cancel
-                    AppDelegate.controlCancelled = true
-                    DispatchQueue.main.async {
-                        if AppDelegate.shared?.isVoiceRecording == true {
-                            AppDelegate.shared?.cancelVoiceRecording()
-                        }
-                    }
-                } else if !controlDown && AppDelegate.controlActive {
-                    // Control released
-                    let wasCancelled = AppDelegate.controlCancelled
-                    AppDelegate.controlActive = false
-                    AppDelegate.controlCancelled = false
-                    if !wasCancelled {
+            // Skip all hotkey processing while the settings recorder is active
+            if HotkeyStore.isRecording {
+                return Unmanaged.passUnretained(event)
+            }
+
+            // --- Modifier-only hotkeys (no key code) ---
+            if !AppDelegate.hotkeyHasKey() {
+                if type == .flagsChanged {
+                    let allMatch = AppDelegate.hotkeyModifiersMatch()
+                    let extras = AppDelegate.hasExtraModifiers()
+
+                    if allMatch && !extras && !AppDelegate.controlActive {
+                        // All required keyCodes held, nothing extra — activate
+                        AppDelegate.controlActive = true
+                        AppDelegate.controlCancelled = false
+                        AppDelegate.hotkeyDownTimestamp = Date()
+                        consumed = true
                         DispatchQueue.main.async {
-                            AppDelegate.shared?.handleControlUp()
+                            AppDelegate.shared?.handleControlDown()
+                        }
+                    } else if AppDelegate.controlActive && !AppDelegate.controlCancelled && extras {
+                        // Extra modifier added while active
+                        if let downTime = AppDelegate.hotkeyDownTimestamp,
+                           Date().timeIntervalSince(downTime) < AppDelegate.minimumKeyTime {
+                            AppDelegate.controlCancelled = true
+                            DispatchQueue.main.async {
+                                if AppDelegate.shared?.isVoiceRecording == true {
+                                    AppDelegate.shared?.cancelVoiceRecording()
+                                }
+                            }
+                        }
+                    } else if AppDelegate.controlActive && AppDelegate.hotkeyModifiersReleased() {
+                        // Required modifier(s) released — deactivate
+                        let wasCancelled = AppDelegate.controlCancelled
+                        AppDelegate.controlActive = false
+                        AppDelegate.controlCancelled = false
+                        AppDelegate.hotkeyDownTimestamp = nil
+                        consumed = true
+                        if !wasCancelled {
+                            DispatchQueue.main.async {
+                                AppDelegate.shared?.handleControlUp()
+                            }
+                        }
+                    }
+                }
+
+                // Key pressed while modifier-only hotkey held
+                if type == .keyDown && AppDelegate.controlActive && !AppDelegate.controlCancelled {
+                    if let downTime = AppDelegate.hotkeyDownTimestamp,
+                       Date().timeIntervalSince(downTime) < AppDelegate.minimumKeyTime {
+                        AppDelegate.controlCancelled = true
+                        DispatchQueue.main.async {
+                            if AppDelegate.shared?.isVoiceRecording == true {
+                                AppDelegate.shared?.cancelVoiceRecording()
+                            }
+                        }
+                    }
+                }
+            }
+            // --- Key+modifier hotkeys ---
+            else {
+                let requiredKey = HotkeyStore.keyCode
+
+                if type == .keyDown {
+                    let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+                    let allModsHeld = HotkeyStore.modifierKeyCodes.isSubset(of: AppDelegate.heldModifierKeyCodes)
+
+                    if keyCode == requiredKey && allModsHeld && !AppDelegate.controlActive {
+                        AppDelegate.controlActive = true
+                        AppDelegate.controlCancelled = false
+                        AppDelegate.hotkeyDownTimestamp = Date()
+                        consumed = true
+                        DispatchQueue.main.async {
+                            AppDelegate.shared?.handleControlDown()
+                        }
+                    }
+                }
+
+                if type == .keyUp && AppDelegate.controlActive {
+                    let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+                    if keyCode == requiredKey {
+                        let wasCancelled = AppDelegate.controlCancelled
+                        AppDelegate.controlActive = false
+                        AppDelegate.controlCancelled = false
+                        AppDelegate.hotkeyDownTimestamp = nil
+                        consumed = true
+                        if !wasCancelled {
+                            DispatchQueue.main.async {
+                                AppDelegate.shared?.handleControlUp()
+                            }
+                        }
+                    }
+                }
+
+                if type == .flagsChanged && AppDelegate.controlActive {
+                    if AppDelegate.hotkeyModifiersReleased() {
+                        let wasCancelled = AppDelegate.controlCancelled
+                        AppDelegate.controlActive = false
+                        AppDelegate.controlCancelled = false
+                        AppDelegate.hotkeyDownTimestamp = nil
+                        if !wasCancelled {
+                            DispatchQueue.main.async {
+                                AppDelegate.shared?.handleControlUp()
+                            }
                         }
                     }
                 }
             }
 
-            // Any key pressed while Control is held → user is doing Ctrl+something, abort
-            if type == .keyDown && AppDelegate.controlActive && !AppDelegate.controlCancelled {
-                AppDelegate.controlCancelled = true
-                DispatchQueue.main.async {
-                    // If we already started recording, cancel it
-                    if AppDelegate.shared?.isVoiceRecording == true {
-                        AppDelegate.shared?.cancelVoiceRecording()
-                    }
-                }
-            }
-
-            // Never consume events — Control alone has no output, and we must not block Ctrl+key combos
-            return Unmanaged.passUnretained(event)
+            // Consume handled hotkey events; pass everything else through to apps
+            return consumed ? nil : Unmanaged.passUnretained(event)
         }
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .listenOnly,
+            options: .defaultTap,
             eventsOfInterest: mask,
             callback: callback,
-            userInfo: nil
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
             logger.warning("CGEventTap failed — falling back to NSEvent monitors (tap only, no hold)")
             setupFallbackMonitors()
@@ -344,26 +480,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     static weak var shared: AppDelegate?
 
+    /// Delay before showing recording indicator — prevents red flash on quick taps.
+    /// Mic starts immediately (zero voice latency), only the visual is debounced.
+    private static let recordingIndicatorDelay: TimeInterval = 0.05
+
     func handleControlDown() {
         // Ignore if already tracking
         guard controlDownTime == nil else { return }
         controlDownTime = Date()
         NotchState.shared.startScreenCapture()
 
-        // After hold threshold, start recording
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdThreshold) { [weak self] in
-            guard let self, let downTime = self.controlDownTime else { return }
-            let elapsed = Date().timeIntervalSince(downTime)
-            if elapsed >= Self.holdThreshold && !self.isVoiceRecording && !AppDelegate.controlCancelled {
-                self.isVoiceRecording = true
-                logger.info("Hold detected — starting voice recording")
-                NotchManager.shared.show()
-                // Interrupt ivi if responding — user is about to speak
-                SidecarService.shared.interrupt()
-                NotchState.shared.clearStreaming()
-                VoiceManager.shared.startRecording()
-                NotchState.shared.isRecording = true
-            }
+        // Start recording IMMEDIATELY — Hex pattern: act on press, decide on release.
+        // If this turns out to be a quick tap, we discard the audio on release.
+        isVoiceRecording = true
+        logger.info("Hotkey pressed — starting voice recording immediately")
+        NotchManager.shared.showPassive()
+        SidecarService.shared.interrupt()
+        NotchState.shared.clearStreaming()
+        VoiceManager.shared.startRecording()
+
+        // Delay the red recording indicator — quick taps release before this fires
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recordingIndicatorDelay) { [weak self] in
+            guard let self, self.isVoiceRecording else { return }
+            NotchState.shared.isRecording = true
         }
     }
 
@@ -371,23 +510,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let downTime = controlDownTime
         controlDownTime = nil
 
-        if isVoiceRecording {
-            // Was recording — stop and transcribe (fire and forget)
+        guard isVoiceRecording else {
+            // Not recording (was cancelled by combo) — nothing to do
+            return
+        }
+
+        isVoiceRecording = false
+        NotchState.shared.isRecording = false
+
+        let elapsed = downTime.map { Date().timeIntervalSince($0) } ?? 0
+
+        if elapsed < Self.minimumKeyTime {
+            // Too short — this was a tap, not a hold.
+            // Discard the recording, toggle notch instead.
+            logger.info("Quick tap (\(Int(elapsed * 1000))ms < \(Int(Self.minimumKeyTime * 1000))ms) — discarding recording, toggling notch")
+            VoiceManager.shared.cancelRecording()
+            NotchManager.shared.toggle()
+        } else {
+            // Real hold — stop recording and transcribe.
             // NEVER cancel transcriptions. If user re-holds quickly,
             // this transcription still completes and sends. Nothing is lost.
-            isVoiceRecording = false
-            logger.info("Released — stopping recording, transcribing")
-            NotchState.shared.isRecording = false
+            logger.info("Released after \(Int(elapsed * 1000))ms — stopping recording, transcribing")
             Task { @MainActor in
                 if let text = await VoiceManager.shared.stopAndTranscribe() {
                     NotchState.shared.inputText = text
                     NotchState.shared.submit()
                 }
-            }
-        } else {
-            // Quick tap — toggle notch (normal behavior)
-            if let downTime, Date().timeIntervalSince(downTime) < Self.holdThreshold {
-                NotchManager.shared.toggle()
             }
         }
     }
@@ -449,6 +597,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleNotch() {
         NotchManager.shared.toggle()
+    }
+
+    private var settingsWindow: NSWindow?
+
+    @objc func openSettings() {
+        if let existing = settingsWindow, existing.isVisible {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 360),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "ivi Settings"
+        window.contentView = NSHostingView(rootView: SettingsView())
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow = window
     }
 
     @objc func quitApp() {

@@ -8,6 +8,9 @@
 import AppKit
 
 final class NotchPanel: NSPanel {
+    /// When true, panel can become key window (for typing). When false, acts as passive overlay.
+    var allowsKeyStatus = true
+
     override init(
         contentRect: NSRect,
         styleMask style: NSWindow.StyleMask,
@@ -27,6 +30,6 @@ final class NotchPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool {
-        true
+        allowsKeyStatus
     }
 }

@@ -94,9 +94,19 @@ final class NotchManager: ObservableObject {
     }
 
     func show() {
-        // If already visible, just re-focus
+        showInternal(passive: false)
+    }
+
+    /// Show the notch without stealing keyboard focus from the frontmost app.
+    /// Used during push-to-talk recording — the notch is a visual indicator only.
+    func showPassive() {
+        showInternal(passive: true)
+    }
+
+    private func showInternal(passive: Bool) {
+        // If already visible, just re-focus (unless passive)
         if isVisible {
-            focusInput()
+            if !passive { focusInput() }
             return
         }
         guard !isTransitioning else { return }
@@ -136,7 +146,9 @@ final class NotchManager: ObservableObject {
         Task {
             await newNotch.expand()
             self.isTransitioning = false
-            self.focusInput()
+            if !passive {
+                self.focusInput()
+            }
         }
     }
 
