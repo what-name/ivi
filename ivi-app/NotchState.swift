@@ -148,11 +148,19 @@ class NotchState: ObservableObject {
 
     /// Stops streaming state without wiping conversation history
     func clearStreaming() {
-        // If there was partial streaming text, save it as a message
-        if !streamingText.isEmpty {
-            messages.append(Message(role: "assistant", content: streamingText + "\n\n*(interrupted)*"))
+        flushPendingActivities()
+        let hasText = !streamingText.isEmpty
+        let hasActivity = !activitySummaries.isEmpty
+
+        if hasText || hasActivity {
+            messages.append(Message(
+                role: "assistant",
+                content: hasText ? streamingText + "\n\n*(interrupted)*" : "*(interrupted)*",
+                activities: activitySummaries
+            ))
         }
         streamingText = ""
+        activitySummaries = []
         isLoading = false
         isStreaming = false
         activeTool = nil

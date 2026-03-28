@@ -495,9 +495,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isVoiceRecording = true
         logger.info("Hotkey pressed — starting voice recording immediately")
         NotchManager.shared.showPassive()
-        SidecarService.shared.interrupt()
-        NotchState.shared.clearStreaming()
         VoiceManager.shared.startRecording()
+
+        // Defer interrupt until we know this is a real hold, not a quick tap.
+        // Quick taps (< minimumKeyTime) just toggle the notch — no interrupt.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.minimumKeyTime) { [weak self] in
+            guard let self, self.isVoiceRecording else { return }
+            // Still holding — this is a real PTT. Interrupt now so voice replaces current response.
+            SidecarService.shared.interrupt()
+            NotchState.shared.clearStreaming()
+        }
 
         // Delay the red recording indicator — quick taps release before this fires
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.recordingIndicatorDelay) { [weak self] in

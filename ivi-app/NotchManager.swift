@@ -44,6 +44,9 @@ final class NotchManager: ObservableObject {
     private var localEscapeMonitor: Any?
     private var isTransitioning = false
     private var doneObserver: AnyCancellable?
+    /// Timestamp of last Escape press — for double-Escape detection
+    private var lastEscapeTime: Date?
+    private static let doubleEscapeThreshold: TimeInterval = 0.4
 
     private init() {
         setupEscapeMonitor()
@@ -65,18 +68,38 @@ final class NotchManager: ObservableObject {
         escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 Task { @MainActor in
-                    self?.interruptAndHide()
+                    self?.handleEscape()
                 }
             }
         }
         localEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
                 Task { @MainActor in
-                    self?.interruptAndHide()
+                    self?.handleEscape()
                 }
                 return nil
             }
             return event
+        }
+    }
+
+    /// Single Escape = interrupt (stop processing, stay open).
+    /// Double Escape = close/dismiss.
+    private func handleEscape() {
+        let now = Date()
+        let isDouble = lastEscapeTime.map { now.timeIntervalSince($0) < Self.doubleEscapeThreshold } ?? false
+        lastEscapeTime = now
+
+        if isDouble {
+            // Double Escape — dismiss (interrupt + close)
+            lastEscapeTime = nil  // Reset so next press starts fresh
+            interruptAndHide()
+        } else {
+            // Single Escape — interrupt only, stay visible
+            if NotchState.shared.isStreaming || NotchState.shared.isLoading {
+                SidecarService.shared.interrupt()
+                NotchState.shared.clearStreaming()
+            }
         }
     }
 
