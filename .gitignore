@@ -3,7 +3,7 @@ Spotlight/
 xcuserdata/
 DerivedData/
 *.xcscmblueprint
-sidecar/node_modules/
+node_modules/
 sidecar/.env
-website/node_modules/
 website/.astro/
+website/dist/
