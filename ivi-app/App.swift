@@ -28,10 +28,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Load speech models in background
         VoiceManager.shared.loadModels()
 
-        // Menu bar icon
+        // Menu bar icon — ivi "--" eyes
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "ivi")
+            button.image = makeIviMenuBarIcon()
         }
 
         let menu = NSMenu()
@@ -49,6 +49,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         killSidecar()
+    }
+
+    // MARK: - Menu Bar Icon
+
+    /// Draws the ivi "--" eyes as a template image for the menu bar.
+    private func makeIviMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 22, height: 22)
+        let image = NSImage(size: size, flipped: false) { rect in
+            // Two horizontal dashes centered in the 22x22 canvas
+            // Proportions adapted from favicon.svg (32x32 viewBox: two 14×5 rects, 4px gap)
+            let dashWidth: CGFloat = 10
+            let dashHeight: CGFloat = 4
+            let gap: CGFloat = 2
+            let totalWidth = dashWidth * 2 + gap  // 13.5
+            let x = (rect.width - totalWidth) / 2
+            let y = (rect.height - dashHeight) / 2
+
+            NSColor.black.setFill()
+            NSRect(x: x, y: y, width: dashWidth, height: dashHeight).fill()
+            NSRect(x: x + dashWidth + gap, y: y, width: dashWidth, height: dashHeight).fill()
+            return true
+        }
+        image.isTemplate = true  // adapts to light/dark menu bar automatically
+        return image
     }
 
     // MARK: - Sidecar Management
