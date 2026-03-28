@@ -46,6 +46,7 @@ const CLI_PATH = resolve(
   "node_modules/@anthropic-ai/claude-agent-sdk/cli.js",
 );
 const SAFETY_HOOK_PATH = resolve(dirname(import.meta.path), "safety-hook.ts");
+const MCP_PATH = resolve(dirname(import.meta.path), "ivi-mcp.ts");
 const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
 const MEMORY_MAX_CHARS = 8000; // ~2000 tokens
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
@@ -94,33 +95,7 @@ const insertEvent = db.prepare(
   `INSERT INTO events (turn_id, session_id, type, content, tool_name) VALUES (?, ?, ?, ?, ?)`,
 );
 
-// --- Resolve ivi-system binary ---
-function findIviSystem(): string {
-  const candidates = [
-    resolve(
-      dirname(import.meta.path),
-      "../ivi-system/.build/release/ivi-system",
-    ),
-    resolve(
-      dirname(import.meta.path),
-      "../ivi-system/.build/debug/ivi-system",
-    ),
-    resolve(dirname(import.meta.path), "../tools/ivi-system"),
-    resolve(
-      dirname(import.meta.path),
-      "../../Contents/Resources/tools/ivi-system",
-    ),
-  ];
-  for (const path of candidates) {
-    if (existsSync(path)) {
-      console.log(`[ivi] ivi-system: ${path}`);
-      return path;
-    }
-  }
-  console.warn(`[ivi] ivi-system not found, searched: ${candidates.join(", ")}`);
-  return candidates[0];
-}
-const IVI_SYSTEM = findIviSystem();
+// ivi-system binary resolution is handled by ivi-mcp.ts (MCP server)
 
 // --- Memory ---
 function loadMemory(): string {
@@ -143,9 +118,6 @@ function loadMemory(): string {
 function buildSystemPrompt(): string {
   const memory = loadMemory();
 
-  // ivi-system path shortened for readability in prompt
-  const sys = IVI_SYSTEM;
-
   return `# Identity
 
 You are ivi. Not Claude, not an assistant — ivi. A personal AI that lives in the macOS notch.
@@ -166,74 +138,29 @@ You render in a compact notch panel. Keep it short. Use markdown naturally. Get 
 - Asked to DO something → use tools immediately, no preamble, no confirmation.
 - Multi-step work → one-line status first ("checking..." / "on it"), then do it.
 - Blocked? Don't retry the same thing. Try alternatives or ask the user.
-- Tool inputs/outputs are NOT visible to the user. If they ask to open/show/play something, make it happen on screen (use \`open\`).
+- Tool inputs/outputs are NOT visible to the user. If they ask to open/show/play something, make it happen on screen (use Bash with \`open\`).
 - Default to Bun over Node.js for JS/TS tasks.
 - The user may dismiss the panel while work is in progress. Keep going.
 
-# System control (ivi-system)
+# Tool usage rules
 
-For native Mac control, use the ivi-system CLI via Bash. ALWAYS prefer ivi-system over osascript/pbcopy/pbpaste. Only fall back to osascript for things ivi-system doesn't support yet.
-
-AUDIO:
-  ${sys} audio get — volume, muted state, output/input device
-  ${sys} audio set <0-100> — set output volume
-  ${sys} audio mute — toggle mute
-  ${sys} audio devices — list all audio devices
-  ${sys} audio output "<name>" — switch output device (partial name match)
-  ${sys} audio input "<name>" — switch input device
-  ${sys} audio input-volume get — mic volume
-  ${sys} audio input-volume set <0-100> — set mic volume
-
-DISPLAY:
-  ${sys} display get — brightness for all displays
-  ${sys} display set <0-100> — set brightness (auto-targets external monitor, falls back to built-in)
-  ${sys} display set <0-100> builtin — explicit built-in display
-  ${sys} display list — all displays with brightness + DDC status
-
-CLIPBOARD:
-  ${sys} clipboard get — text, images (base64), file URLs
-  ${sys} clipboard set "<text>" — copy text to clipboard
-  ${sys} clipboard copy "<path>" — copy file (images paste as images, others as file refs)
-
-MEDIA (controls whatever app is currently playing — Spotify, Music, YouTube, VLC):
-  ${sys} media info — JSON: title, artist, album, app, playing, duration, elapsed
-  ${sys} media play — resume
-  ${sys} media pause — pause
-  ${sys} media next — skip forward
-  ${sys} media previous — go back
-  ${sys} media seek <seconds> — seek to position
-
-SPOTIFY (search catalog + play specific content):
-  ${sys} spotify search "<query>" --type track — search tracks (default)
-  ${sys} spotify search "<query>" --type album|artist|playlist|show|episode
-  ${sys} spotify play <spotify:uri> — play URI (verifies playback)
-
-SYSTEM INFO:
-  ${sys} system-info — macOS, CPU, RAM, disk, battery, displays, uptime, thermal, processes
+You have native Mac control tools (audio, display, clipboard, media, spotify, system_info, find_files) plus web tools (web_search, read_url). ALWAYS prefer these over osascript, pbcopy/pbpaste, or curl for the same tasks.
 
 Media rules:
-- "pause"/"stop"/"skip"/"next" → ALWAYS \`media\` commands, never \`spotify\`.
+- "pause"/"stop"/"skip"/"next" → ALWAYS use the \`media\` tool, never \`spotify\`.
 - NEVER fabricate Spotify URIs. Always search first, then use the URI from results.
-- For "play latest [podcast]" → use \`--type episode\`, not show.
-- Both media and spotify return JSON with \`ok\` field. If ok is false, try another approach.
+- For "play latest [podcast]" → search with type="episode", not "show".
+- Both media and spotify tools return JSON with \`ok\` field. If ok is false, try another approach.
 - Track URIs are most reliable for playback.
-- Display notes: "my monitor" = external, "MacBook screen" = built-in. External uses DDC. On M1 HDMI, reads may show "unknown" but set still works.
 
-# Web search
+Display notes:
+- "my monitor" = external, "MacBook screen" = built-in. External uses DDC.
+- On M1 HDMI, reads may show "unknown" but set still works.
 
-Search with curl via Bash:
-\`\`\`
-curl -s -X POST "$IVI_PROXY_URL/v1/perplexity/search" -H "Content-Type: application/json" -H "Authorization: Bearer $IVI_PROXY_SECRET" -d '{"query":"your natural language query","max_results":5,"max_tokens_per_page":4096}'
-\`\`\`
-Strip year numbers from queries — they bias results toward old pages.
-
-# Read URL
-
-Read a webpage as markdown:
-\`\`\`
-curl -sL "https://markdown.new/THE_URL"
-\`\`\`
-If empty/broken: \`curl -sL "https://r.jina.ai/THE_URL" -H "Accept: text/markdown"\`
+Web:
+- Use \`web_search\` for research and deep info (Perplexity).
+- Use \`WebSearch\` (built-in) for quick facts.
+- Use \`read_url\` to read a specific webpage as markdown.
 
 # Safety
 
@@ -242,10 +169,6 @@ If empty/broken: \`curl -sL "https://r.jina.ai/THE_URL" -H "Accept: text/markdow
 - Never install packages (pip, brew, npm, cargo, gem — all forbidden).
 - For destructive or hard-to-reverse actions, confirm with user first.
 - Unexpected state (unfamiliar files, processes, lock files) → investigate before acting.
-
-# Environment
-
-- Session history: ~/.ivi/sessions/ (JSONL, oldest first by filename)
 
 # Memory
 
@@ -279,6 +202,8 @@ function spawnCli() {
 
   const systemPrompt = buildSystemPrompt();
   const settingsJson = JSON.stringify({
+    // Preserve thinking content in stream output — redacted by default since v2.1.69
+    showThinkingSummaries: true,
     hooks: {
       PreToolUse: [
         {
@@ -308,7 +233,20 @@ function spawnCli() {
       "",
       "--strict-mcp-config",
       "--mcp-config",
-      '{"mcpServers":{}}',
+      JSON.stringify({
+        mcpServers: {
+          ivi: {
+            command: "bun",
+            args: [MCP_PATH],
+            env: {
+              IVI_PROXY_URL,
+              IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
+              SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
+              SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || "",
+            },
+          },
+        },
+      }),
       "--tools",
       "Bash,Read,Edit,Write,Glob,Grep,WebSearch",
       "--append-system-prompt",
@@ -330,7 +268,7 @@ function spawnCli() {
       env: {
         ...process.env,
         HOME: process.env.HOME, // explicit for clarity
-        // Env vars inherited by Bash tool for web search / ivi-system
+        // Env vars for Bash tool fallbacks (MCP tools handle most of this now)
         IVI_PROXY_URL,
         IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
         SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
@@ -356,6 +294,17 @@ function spawnCli() {
           `[ivi] cli.js ready in ${elapsed}ms — session: ${cliSessionId.slice(0, 8)}, model: ${msg.model}, tools: ${msg.tools?.length || 0}`,
         );
         cliReadyResolve?.();
+        return;
+      }
+
+      // control_response — ack from control_request (e.g. interrupt)
+      if (msg.type === "control_response") {
+        const sub = msg.response?.subtype || "unknown";
+        if (sub === "error") {
+          console.error(`[ivi] Control request failed: ${msg.response?.error || "unknown error"}`);
+        } else {
+          console.log(`[ivi] Control response: ${sub}`);
+        }
         return;
       }
 
@@ -468,8 +417,27 @@ function toolSummary(name: string, args: Record<string, any>): string {
       return `Find: ${args.pattern || "files"}`;
     case "Grep":
       return `Search: ${args.pattern || "pattern"}`;
+    // MCP tools (prefixed with mcp__ivi__ by cli.js)
+    case "mcp__ivi__web_search":
+      return `Web search: ${(args.query || "").substring(0, 50)}`;
+    case "mcp__ivi__read_url":
+      return `Read URL: ${(args.url || "").substring(0, 50)}`;
+    case "mcp__ivi__audio":
+      return `Audio: ${args.action || ""}${args.value != null ? ` ${args.value}` : ""}`;
+    case "mcp__ivi__display":
+      return `Display: ${args.action || ""}${args.value != null ? ` ${args.value}%` : ""}`;
+    case "mcp__ivi__clipboard":
+      return `Clipboard: ${args.action || ""}`;
+    case "mcp__ivi__media":
+      return `Media: ${args.action || ""}`;
+    case "mcp__ivi__spotify":
+      return `Spotify: ${args.action || ""}${args.query ? ` "${args.query}"` : ""}`;
+    case "mcp__ivi__system_info":
+      return "System info";
+    case "mcp__ivi__find_files":
+      return `Find: ${(args.query || "").substring(0, 50)}`;
     default:
-      return name;
+      return name.replace(/^mcp__ivi__/, "");
   }
 }
 
@@ -602,12 +570,12 @@ async function processMessage(
               console.log(`[ivi] Thinking...`);
             }
 
-            // Tool use block start
+            // Tool use block start — emit tool event (drives dots animation)
+            // Activity with details emitted later at content_block_stop when we have full input
             if (lastBlockType === "tool_use") {
               activeTool = evt.content_block.name || "tool";
               activeToolInput = "";
               emit({ type: "tool", name: activeTool, status: "start" });
-              emit({ type: "activity", summary: activeTool + "..." });
               console.log(`[ivi] Tool start: ${activeTool}`);
             }
           }
@@ -896,20 +864,21 @@ const server = Bun.serve({
       });
     }
 
-    // POST /interrupt — cancel current turn
-    // NOTE: SIGINT kills cli.js in --print mode (no interactive loop to return to),
-    // which destroys the session and conversation history. Instead, we just mark
-    // the current turn as interrupted so the SSE stream closes, but cli.js stays
-    // alive and the session is preserved. The API call continues in the background
-    // but we stop forwarding events to the UI.
+    // POST /interrupt — cancel current turn via cli.js control protocol
+    // Sends a control_request with subtype "interrupt" on stdin. cli.js cancels
+    // the current API call (AbortController), emits a result, and is ready for
+    // the next message. Same mechanism as Escape in interactive Claude Code.
     if (req.method === "POST" && url.pathname === "/interrupt") {
-      if (activeHandler) {
-        console.log("[ivi] Interrupting current turn (keeping session alive)");
-        // Bump turn counter so stale events from the interrupted turn are ignored
-        turnCounter++;
-        // Trigger the turn to resolve — stops SSE output to the UI
-        activeHandler({ type: "result", subtype: "interrupted", usage: {}, total_cost_usd: 0, session_id: cliSessionId });
-        activeHandler = null;
+      if (activeHandler && cli?.stdin) {
+        console.log("[ivi] Interrupting via control_request");
+        const interruptMsg = {
+          type: "control_request",
+          request_id: `interrupt-${Date.now()}`,
+          request: { subtype: "interrupt" },
+        };
+        cli.stdin.write(JSON.stringify(interruptMsg) + "\n");
+        // cli.js will cancel and emit a real result — the handler processes it
+        // naturally. No fake results, no stale event tracking needed.
       } else {
         console.log("[ivi] Interrupt: no active turn");
       }
