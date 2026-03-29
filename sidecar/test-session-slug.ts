@@ -1,159 +1,123 @@
 /**
- * Smoke test: verify cli.js session slug algorithm hasn't changed.
+ * Smoke test: verify cli.js sessions land in ~/.ivi/sessions/ via symlink.
  *
- * Run after every @anthropic-ai/claude-agent-sdk version bump:
- *   bun run sidecar/test-session-slug.ts
+ * Run after every @anthropic-ai/claude-agent-sdk version bump.
+ * Requires ivi to be running (tests through the real sidecar).
  *
- * NOTE: Cannot run from inside a Claude Code session (cli.js singleton lock).
- * Run from a plain terminal, or from the ivi sidecar context.
+ *   bun ~/Desktop/Files/AI/ivi/sidecar/test-session-slug.ts
  */
 
-import { spawn } from "child_process";
-import { createInterface } from "readline";
-import {
-  existsSync,
-  readdirSync,
-  rmSync,
-  mkdirSync,
-  realpathSync,
-} from "fs";
-import { resolve, dirname, join } from "path";
+import { existsSync, lstatSync, readlinkSync, readdirSync } from "fs";
+import { join, resolve } from "path";
 import { homedir } from "os";
 
-const CLI_PATH = resolve(
-  dirname(import.meta.path),
-  "node_modules/@anthropic-ai/claude-agent-sdk/cli.js",
-);
+const home = homedir();
+const sessionsDir = join(home, ".ivi", "sessions");
+const cwd = resolve(join(home, ".ivi"));
+const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+const slugDir = join(home, ".claude", "projects", slug);
 
-// Use /tmp — simple, predictable. realpathSync resolves macOS /tmp → /private/tmp
-const testDir = "/tmp/ivi-slug-test";
-rmSync(testDir, { recursive: true, force: true });
-mkdirSync(testDir, { recursive: true });
-const resolvedTestDir = realpathSync(testDir);
-const expectedSlug = resolvedTestDir.replace(/[^a-zA-Z0-9]/g, "-");
-const expectedSlugDir = join(homedir(), ".claude", "projects", expectedSlug);
+let passed = 0;
+let failed = 0;
 
-console.log("Test cwd:     ", resolvedTestDir);
-console.log("Expected slug:", expectedSlug);
-console.log("Expected dir: ", expectedSlugDir);
-
-// Clean up any leftover slug dir from a previous run
-rmSync(expectedSlugDir, { recursive: true, force: true });
-
-const proc = spawn(
-  "bun",
-  [
-    CLI_PATH,
-    "--print",
-    "--model",
-    "claude-haiku-4-5",
-    "--effort",
-    "low",
-    "--setting-sources",
-    "",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--dangerously-skip-permissions",
-    "--settings",
-    JSON.stringify({ cleanupPeriodDays: 9999 }),
-  ],
-  {
-    cwd: resolvedTestDir,
-    env: { ...process.env },
-    stdio: ["pipe", "pipe", "pipe"],
-  },
-);
-
-// Log stderr
-const stderrRL = createInterface({ input: proc.stderr! });
-stderrRL.on("line", (line) => console.log("[stderr]", line));
-
-proc.on("exit", (code) => {
-  console.log("[process] exited with code", code);
-  if (!verified) {
-    console.error("\nFAIL: cli.js exited before producing a result");
-    cleanup(1);
-  }
-});
-
-const rl = createInterface({ input: proc.stdout! });
-let sessionId = "";
-let verified = false;
-
-rl.on("line", (line) => {
+function test(name: string, fn: () => void) {
   try {
-    const msg = JSON.parse(line);
-
-    // Skip hook events
-    if (msg.type === "system" && msg.subtype === "init") {
-      sessionId = msg.session_id || "";
-      console.log("CLI ready, session:", sessionId);
-
-      proc.stdin!.write(
-        JSON.stringify({ type: "user_message", content: "say ok" }) + "\n",
-      );
-    }
-
-    if (msg.type === "result") {
-      setTimeout(() => verify(), 500);
-    }
-  } catch {
-    // ignore non-JSON
+    fn();
+    console.log(`  PASS  ${name}`);
+    passed++;
+  } catch (e: any) {
+    console.error(`  FAIL  ${name}: ${e.message}`);
+    failed++;
   }
+}
+
+function assert(condition: boolean, msg: string) {
+  if (!condition) throw new Error(msg);
+}
+
+console.log("\n--- Session slug smoke test ---\n");
+console.log("Slug dir: ", slugDir);
+console.log("Target:   ", sessionsDir);
+console.log("");
+
+// Test 1: slug dir exists
+test("slug directory exists", () => {
+  assert(existsSync(slugDir), `${slugDir} does not exist`);
 });
 
-const timeout = setTimeout(() => {
-  console.error("\nFAIL: Timeout after 60s");
-  console.error(
-    "If running inside Claude Code, this is expected (singleton lock).",
+// Test 2: slug dir is a symlink
+test("slug directory is a symlink", () => {
+  const stat = lstatSync(slugDir);
+  assert(stat.isSymbolicLink(), `${slugDir} is a ${stat.isDirectory() ? "real directory" : "file"}, not a symlink`);
+});
+
+// Test 3: symlink points to ~/.ivi/sessions/
+test("symlink points to ~/.ivi/sessions/", () => {
+  const target = resolve(readlinkSync(slugDir));
+  assert(
+    target === resolve(sessionsDir),
+    `points to ${target}, expected ${resolve(sessionsDir)}`,
   );
-  console.error("Run from a plain terminal instead.");
-  cleanup(1);
-}, 60_000);
+});
 
-function verify() {
-  verified = true;
-  clearTimeout(timeout);
+// Test 4: sessions directory has JSONL files
+test("sessions directory contains JSONL files", () => {
+  const files = readdirSync(sessionsDir).filter((f) => f.endsWith(".jsonl"));
+  assert(files.length > 0, "no JSONL files found");
+  console.log(`         (${files.length} session files)`);
+});
 
-  if (!existsSync(expectedSlugDir)) {
-    console.error("\nFAIL: Expected slug directory does not exist!");
-    console.error("     ", expectedSlugDir);
+// Test 5: send a message and verify new session appears (requires running sidecar)
+const sidecarTest = async () => {
+  console.log("\n  ...  sending test message to sidecar");
+  try {
+    const res = await fetch("http://localhost:52945/message", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "say ok" }),
+    });
+    const text = await res.text();
 
-    // Help debug: show any matching dirs
-    const projectsDir = join(homedir(), ".claude", "projects");
-    if (existsSync(projectsDir)) {
-      const dirs = readdirSync(projectsDir).filter((d) =>
-        d.includes("ivi-slug-test"),
-      );
-      if (dirs.length > 0) {
-        console.error("  Found slug-test dirs:", dirs);
-      } else {
-        console.error("  No slug-test dirs found — slug algorithm may have changed");
-      }
+    // Extract session_id from metrics event
+    const metricsLine = text.split("\n").find((l) => l.includes('"session_id"'));
+    if (!metricsLine) {
+      console.error("  FAIL  session created in ~/.ivi/sessions/: no metrics in response");
+      failed++;
+      return;
     }
-    cleanup(1);
-    return;
+    const match = metricsLine.match(/"session_id":"([^"]+)"/);
+    if (!match) {
+      console.error("  FAIL  session created in ~/.ivi/sessions/: couldn't parse session_id");
+      failed++;
+      return;
+    }
+
+    const sessionId = match[1];
+    const sessionFile = join(sessionsDir, `${sessionId}.jsonl`);
+
+    // Give cli.js a moment to flush
+    await new Promise((r) => setTimeout(r, 500));
+
+    if (existsSync(sessionFile)) {
+      console.log(`  PASS  session created in ~/.ivi/sessions/`);
+      console.log(`         (${sessionId}.jsonl)`);
+      passed++;
+    } else {
+      console.error(`  FAIL  session created in ~/.ivi/sessions/: ${sessionId}.jsonl not found`);
+      console.error(`         Check ~/.claude/projects/ for unexpected new directories`);
+      failed++;
+    }
+  } catch (e: any) {
+    if (e.code === "ECONNREFUSED" || e.message?.includes("ECONNREFUSED")) {
+      console.log("  SKIP  sidecar not running — start ivi and re-run to test live session creation");
+    } else {
+      console.error(`  FAIL  sidecar test: ${e.message}`);
+      failed++;
+    }
   }
+};
 
-  const files = readdirSync(expectedSlugDir);
-  const jsonl = files.find((f) => f.endsWith(".jsonl"));
-  if (!jsonl) {
-    console.error("\nFAIL: Slug directory exists but no JSONL files");
-    cleanup(1);
-    return;
-  }
+await sidecarTest();
 
-  console.log("\nPASS: Session JSONL landed in expected slug directory");
-  console.log("  File:", jsonl);
-  cleanup(0);
-}
-
-function cleanup(code: number) {
-  proc.kill("SIGTERM");
-  try { rmSync(testDir, { recursive: true }); } catch {}
-  try { rmSync(expectedSlugDir, { recursive: true }); } catch {}
-  process.exit(code);
-}
+console.log(`\n--- ${passed} passed, ${failed} failed ---\n`);
+process.exit(failed > 0 ? 1 : 0);
