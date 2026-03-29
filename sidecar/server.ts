@@ -24,8 +24,21 @@
 
 import { spawn, type ChildProcess } from "child_process";
 import { createInterface, type Interface } from "readline";
-import { readFileSync, writeFileSync, existsSync, unlinkSync } from "fs";
-import { resolve, dirname } from "path";
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  unlinkSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  lstatSync,
+  readlinkSync,
+  symlinkSync,
+} from "fs";
+import { resolve, dirname, join } from "path";
+import { homedir } from "os";
 import { Database } from "bun:sqlite";
 
 // --- Load .env from sidecar directory ---
@@ -196,9 +209,86 @@ let activeHandler: EventHandler | null = null;
 let turnCounter = 0; // Monotonic turn ID — used to ignore stale events after interrupt
 let userInterrupted = false; // Set by POST /interrupt — prevents TTFT retry from swallowing user cancel
 
+/**
+ * Ensure cli.js sessions land in ~/.ivi/sessions/ via symlink.
+ *
+ * cli.js writes sessions to ~/.claude/projects/<slug>/ where <slug> is the cwd
+ * with non-alphanumerics replaced by dashes. For cwd=~/.ivi, that's something
+ * like "-Users-you--ivi". We symlink that dir → ~/.ivi/sessions/ so all session
+ * data lives in one canonical place.
+ *
+ * On first run: if the slug dir is a real directory (existing sessions), we
+ * migrate its contents into ~/.ivi/sessions/ and replace it with a symlink.
+ * On subsequent runs: quick lstat check confirms the symlink exists.
+ *
+ * The slug computation is a single regex (matching cli.js internals). A smoke
+ * test in sidecar/tests/slug-test.ts catches if this changes across versions.
+ */
+function ensureSessionSymlink(): void {
+  const home = homedir();
+  const sessionsDir = join(home, ".ivi", "sessions");
+  const projectsDir = join(home, ".claude", "projects");
+  const cwd = resolve(join(home, ".ivi"));
+  const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  const slugDir = join(projectsDir, slug);
+
+  // Ensure target exists
+  mkdirSync(sessionsDir, { recursive: true });
+
+  // Check if symlink already exists and points to the right place
+  try {
+    const stat = lstatSync(slugDir);
+    if (stat.isSymbolicLink()) {
+      const target = readlinkSync(slugDir);
+      if (resolve(target) === resolve(sessionsDir)) {
+        console.log("[ivi] Session symlink OK:", slugDir, "→", sessionsDir);
+        return;
+      }
+      // Symlink exists but points somewhere wrong — remove and recreate
+      unlinkSync(slugDir);
+    } else if (stat.isDirectory()) {
+      // Real directory — migrate contents to ~/.ivi/sessions/
+      console.log("[ivi] Migrating sessions:", slugDir, "→", sessionsDir);
+      const entries = readdirSync(slugDir);
+      let migrated = 0;
+      for (const entry of entries) {
+        const src = join(slugDir, entry);
+        const dst = join(sessionsDir, entry);
+        if (!existsSync(dst)) {
+          renameSync(src, dst);
+          migrated++;
+        } else {
+          // Destination exists (e.g. old Pi SDK file with same name) — skip
+          console.log("[ivi] Session symlink: skipping existing", entry);
+        }
+      }
+      // Remove the now-empty (or near-empty) directory
+      rmSync(slugDir, { recursive: true });
+      console.log(`[ivi] Migrated ${migrated}/${entries.length} entries`);
+    }
+  } catch (err: any) {
+    if (err.code !== "ENOENT") {
+      console.error("[ivi] Session symlink check failed:", err.message);
+      return; // Don't crash — sessions just stay in .claude/projects/
+    }
+    // slugDir doesn't exist yet — fine, we'll create the symlink
+  }
+
+  // Ensure parent dir exists (but ONLY mkdir, never touch other projects)
+  mkdirSync(projectsDir, { recursive: true });
+
+  try {
+    symlinkSync(sessionsDir, slugDir);
+    console.log("[ivi] Session symlink created:", slugDir, "→", sessionsDir);
+  } catch (err: any) {
+    console.error("[ivi] Failed to create session symlink:", err.message);
+  }
+}
+
 function spawnCli() {
   if (cli) return;
 
+  ensureSessionSymlink();
   console.log("[ivi] Spawning cli.js...");
 
   const systemPrompt = buildSystemPrompt();

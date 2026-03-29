@@ -2,13 +2,17 @@ name: ivi
 options:
   bundleIdPrefix: com.cortex
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"
   xcodeVersion: "16.0"
   minimumXcodeGenVersion: "2.40.0"
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
+  kokoro-ios:
+    path: audio-test/kokoro-ios
+  MisakiSwift:
+    path: audio-test/MisakiSwift
 targets:
   ivi:
     type: application
@@ -22,11 +26,13 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
         CODE_SIGN_IDENTITY: "Apple Development"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
     dependencies:
       - package: FluidAudio
+      - package: kokoro-ios
+        product: KokoroSwift
     entitlements:
       path: ivi-app/ivi.entitlements
