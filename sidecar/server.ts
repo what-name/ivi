@@ -24,7 +24,7 @@
 
 import { spawn, type ChildProcess } from "child_process";
 import { createInterface, type Interface } from "readline";
-import { readFileSync, existsSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, unlinkSync } from "fs";
 import { resolve, dirname } from "path";
 import { Database } from "bun:sqlite";
 
@@ -205,6 +205,8 @@ function spawnCli() {
   const settingsJson = JSON.stringify({
     // Preserve thinking content in stream output — redacted by default since v2.1.69
     showThinkingSummaries: true,
+    // Prevent cli.js from auto-deleting session transcripts (default: 30 days)
+    cleanupPeriodDays: 9999,
     hooks: {
       PreToolUse: [
         {
@@ -335,6 +337,7 @@ function spawnCli() {
     cliReady = false;
     cliCumulativeCost = 0;
     lastScreenFingerprint = null;
+    lastFullScreenContext = null;
 
     // If the active turn handler is waiting, notify it
     if (activeHandler) {
@@ -367,6 +370,7 @@ function killCli() {
   cliSessionId = "";
   cliCumulativeCost = 0;
   lastScreenFingerprint = null;
+  lastFullScreenContext = null;
   activeHandler = null;
   try {
     proc.kill("SIGTERM");
@@ -382,6 +386,8 @@ async function ensureReady(): Promise<void> {
 // ===== Screen Awareness =====
 
 let lastScreenFingerprint: string | null = null;
+/** Full untruncated screen context from the most recent message — served by read_screen MCP tool */
+export let lastFullScreenContext: string | null = null;
 
 // ===== Tool Summary (human-readable) =====
 
@@ -459,7 +465,7 @@ async function processMessage(
   content: string,
   screenContext: string | null,
   screenFingerprint: string | null,
-  screenBreadcrumb: string | null,
+  cursorContext: string | null,
   controller: ReadableStreamDefaultController,
   encoder: TextEncoder,
 ) {
@@ -497,21 +503,37 @@ async function processMessage(
 
     // --- Build message with screen context ---
     let messageContent = content;
-    const lastScreenFingerprintBeforeTurn = lastScreenFingerprint;
 
-    // Breadcrumb: when screen changes, prepend short note
-    if (screenFingerprint && screenFingerprint !== lastScreenFingerprint) {
-      if (screenBreadcrumb) {
-        messageContent = `[${screenBreadcrumb}]\n${messageContent}`;
-        console.log(`[ivi] Screen changed: ${screenBreadcrumb}`);
-      }
+    // Cursor line — always fresh, independent of screen context dedup
+    const cursorLine = cursorContext ? `Cursor on: ${cursorContext}` : null;
+
+    if (screenContext && screenFingerprint && screenFingerprint !== lastScreenFingerprint) {
+      // Screen changed — cache full, truncate for message
       lastScreenFingerprint = screenFingerprint;
-    }
-
-    // Prepend full screen context
-    if (screenContext) {
-      messageContent = `[Screen context]\n${screenContext}\n---\n${messageContent}`;
-      console.log(`[ivi] Screen context: ${screenContext.length} chars`);
+      lastFullScreenContext = screenContext;
+      try {
+        writeFileSync(`${process.env.HOME}/.ivi/last-screen-context.txt`, screenContext);
+      } catch (e: any) {
+        console.error(`[ivi] Failed to cache screen context: ${e.message}`);
+      }
+      const SCREEN_CHAR_LIMIT = 6000;
+      let contextForMessage = screenContext;
+      if (screenContext.length > SCREEN_CHAR_LIMIT) {
+        const remaining = screenContext.length - SCREEN_CHAR_LIMIT;
+        const remainingTokens = Math.round(remaining / 4);
+        contextForMessage = screenContext.slice(0, SCREEN_CHAR_LIMIT) +
+          `\n\n[Truncated — ${remainingTokens} more tokens available via read_screen tool]`;
+      }
+      const cursor = cursorLine ? `${cursorLine}\n` : "";
+      messageContent = `[Screen context]\n${cursor}${contextForMessage}\n---\n[User message]\n${messageContent}`;
+      console.log(`[ivi] Screen context: ${screenContext.length} chars${screenContext.length > SCREEN_CHAR_LIMIT ? ` (truncated to ${SCREEN_CHAR_LIMIT})` : ""}`);
+    } else if (screenFingerprint && screenFingerprint === lastScreenFingerprint) {
+      // Same screen — send cursor update if available
+      const cursorUpdate = cursorLine ? `${cursorLine}\n` : "";
+      messageContent = `[Screen context]\n${cursorUpdate}Screen context unchanged\n---\n[User message]\n${messageContent}`;
+      console.log(`[ivi] Screen context unchanged${cursorLine ? `, cursor: ${cursorContext?.substring(0, 50)}` : ""}`);
+    } else {
+      messageContent = `[User message]\n${messageContent}`;
     }
 
     console.log(`[ivi] User: ${messageContent.substring(0, 80)}`);
@@ -701,7 +723,10 @@ async function processMessage(
                 const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
                 const tid = turnId?.id;
                 insertEvent.run(tid, sid, "user", content, null);
-                if (screenContext) insertEvent.run(tid, sid, "screen", screenContext, null);
+                if (screenContext) {
+                  const screenForDb = cursorContext ? `Cursor on: ${cursorContext}\n${screenContext}` : screenContext;
+                  insertEvent.run(tid, sid, "screen", screenForDb, null);
+                }
                 for (const retryMsg of ttftRetryLog) {
                   insertEvent.run(tid, sid, "retry", retryMsg, null);
                 }
@@ -829,9 +854,10 @@ async function processMessage(
             const sid = msg.session_id || "";
             // User message (raw, without screen context prefix)
             insertEvent.run(tid, sid, "user", content, null);
-            // Screen context sent with this message (always saved — matches what the LLM received)
+            // Screen context captured with this message (full, pre-truncation, cursor prepended)
             if (screenContext) {
-              insertEvent.run(tid, sid, "screen", screenContext, null);
+              const screenForDb = cursorContext ? `Cursor on: ${cursorContext}\n${screenContext}` : screenContext;
+              insertEvent.run(tid, sid, "screen", screenForDb, null);
             }
             // Thinking (if any)
             if (thinkingText) {
@@ -932,6 +958,10 @@ async function processMessage(
 async function resetConversation() {
   console.log("[ivi] New conversation");
   lastScreenFingerprint = null;
+  lastFullScreenContext = null;
+  try { unlinkSync(`${process.env.HOME}/.ivi/last-screen-context.txt`); } catch (e: any) {
+    if (e.code !== "ENOENT") console.error(`[ivi] Failed to clear screen context file: ${e.message}`);
+  }
   killCli();
   spawnCli();
 }
@@ -950,7 +980,7 @@ const server = Bun.serve({
         content: string;
         screenContext?: string;
         screenFingerprint?: string;
-        screenBreadcrumb?: string;
+        cursorContext?: string;
       };
       if (!body.content) {
         return new Response("Missing content", { status: 400 });
@@ -965,7 +995,7 @@ const server = Bun.serve({
             body.content,
             body.screenContext || null,
             body.screenFingerprint || null,
-            body.screenBreadcrumb || null,
+            body.cursorContext || null,
             controller,
             encoder,
           );

@@ -8,9 +8,9 @@ import ApplicationServices
 // MARK: - Result type
 
 struct ScreenCaptureResult {
-    let context: String       // Full formatted output for LLM (~500-2000 tokens)
-    let fingerprint: String   // For change detection
-    let breadcrumb: String    // Short "Screen: App — url/title" for history
+    let context: String       // Full formatted output for LLM (without cursor)
+    let fingerprint: String   // For change detection (app + url/title + content hash)
+    let cursorContext: String? // Cursor position — sent separately, changes independently
 }
 
 // MARK: - AXUIElement helpers
@@ -145,34 +145,27 @@ enum ScreenContext {
             pageContent = extractNativeContent(window: window)
         }
 
-        // Format output
+        // Format output (cursor excluded — sent separately for independent dedup)
         let context = formatScreenContext(
             appName: target.name,
             windowTitle: windowTitle,
             url: url,
             selectedText: selectedText,
-            cursorContext: cursorContext,
+            cursorContext: nil,
             tabs: tabs,
             headings: headings,
             pageContent: pageContent,
             otherApps: otherApps
         )
 
-        // Fingerprint: app + url/title + first 100 chars of content
-        let contentPrefix = String(pageContent.prefix(100))
-        let fingerprint = "\(target.name)|\(url ?? windowTitle)|\(contentPrefix)"
-
-        // Breadcrumb: short reference for history
-        var locationShort = url ?? windowTitle
-        if let urlStr = url, let urlObj = URL(string: urlStr), let host = urlObj.host {
-            locationShort = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        }
-        let breadcrumb = "Screen: \(target.name) — \(locationShort)"
+        // Fingerprint: app + url/title + hash of content (detects page change, not cursor)
+        let contentHash = pageContent.isEmpty ? "" : String(pageContent.hashValue)
+        let fingerprint = "\(target.name)|\(url ?? windowTitle)|\(contentHash)"
 
         let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
         iviSwiftLog("Screen capture: \(context.count) chars, ~\(context.count / 4) tokens, app=\(target.name) (\(String(format: "%.0f", elapsed))ms)")
 
-        return ScreenCaptureResult(context: context, fingerprint: fingerprint, breadcrumb: breadcrumb)
+        return ScreenCaptureResult(context: context, fingerprint: fingerprint, cursorContext: cursorContext)
     }
 
     // MARK: - Find target app
@@ -337,18 +330,20 @@ enum ScreenContext {
 
     private static func getCursorContext() -> String? {
         let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.main else { return nil }
-        let screenHeight = screen.frame.height
+        // AX uses top-left origin; NSEvent uses bottom-left. Flip Y using primary screen height.
+        // NSScreen.screens[0] is always the primary screen (menu bar screen).
+        guard let primaryScreen = NSScreen.screens.first else { return nil }
         let axX = Float(mouse.x)
-        let axY = Float(screenHeight - mouse.y)
+        let axY = Float(primaryScreen.frame.height - mouse.y)
 
         let systemWide = AXUIElementCreateSystemWide()
         var element: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(systemWide, axX, axY, &element)
         guard result == .success, let el = element else { return nil }
 
-        // Check if element belongs to ivi — skip if so
+        // Walk up to find the app this element belongs to
         let iviPID = ProcessInfo.processInfo.processIdentifier
+        var cursorAppName: String? = nil
         var checkEl: AXUIElement? = el
         for _ in 0..<50 {
             guard let c = checkEl else { break }
@@ -356,6 +351,7 @@ enum ScreenContext {
                 var elPID: pid_t = 0
                 AXUIElementGetPid(c, &elPID)
                 if elPID == iviPID { return nil }
+                cursorAppName = c.scTitle
                 break
             }
             if let p = c.scAttr(kAXParentAttribute as String) {
@@ -410,7 +406,12 @@ enum ScreenContext {
         }
 
         if bestContext.isEmpty { return nil }
-        return String(bestContext.prefix(500))
+        // Prepend app name if cursor is over a different app than the active one
+        let text = String(bestContext.prefix(500))
+        if let appName = cursorAppName {
+            return "(\(appName)) \(text)"
+        }
+        return text
     }
 
     // MARK: - Native app content extraction

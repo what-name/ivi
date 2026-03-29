@@ -64,7 +64,7 @@ final class SidecarService: ObservableObject {
     }
 
     func sendMessage(_ content: String, screenContext: String? = nil,
-                     screenFingerprint: String? = nil, screenBreadcrumb: String? = nil) {
+                     screenFingerprint: String? = nil, cursorContext: String? = nil) {
         iviLog("SEND: \(content.prefix(60))")
         if let sc = screenContext {
             iviLog("Screen context: \(sc.count) chars")
@@ -76,12 +76,12 @@ final class SidecarService: ObservableObject {
         // Fire HTTP POST on a background task — stream SSE response back to main
         currentTask = Task.detached(priority: .userInitiated) {
             await self.doHTTPSend(content, screenContext: screenContext,
-                                  screenFingerprint: screenFingerprint, screenBreadcrumb: screenBreadcrumb)
+                                  screenFingerprint: screenFingerprint, cursorContext: cursorContext)
         }
     }
 
     private func doHTTPSend(_ content: String, screenContext: String? = nil,
-                            screenFingerprint: String? = nil, screenBreadcrumb: String? = nil) async {
+                            screenFingerprint: String? = nil, cursorContext: String? = nil) async {
         let url = sidecarBase.appendingPathComponent("message")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -91,7 +91,7 @@ final class SidecarService: ObservableObject {
         var bodyDict: [String: Any] = ["content": content]
         if let sc = screenContext { bodyDict["screenContext"] = sc }
         if let sf = screenFingerprint { bodyDict["screenFingerprint"] = sf }
-        if let sb = screenBreadcrumb { bodyDict["screenBreadcrumb"] = sb }
+        if let cc = cursorContext { bodyDict["cursorContext"] = cc }
         request.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
         do {

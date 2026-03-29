@@ -221,7 +221,7 @@ class NotchState: ObservableObject {
             sidecar.sendMessage(query,
                 screenContext: result?.context,
                 screenFingerprint: result?.fingerprint,
-                screenBreadcrumb: result?.breadcrumb)
+                cursorContext: result?.cursorContext)
         }
     }
 }

@@ -727,6 +727,31 @@ server.registerTool(
   },
 );
 
+// ===== Screen Context =====
+
+server.registerTool(
+  "read_screen",
+  {
+    description:
+      "Read the rest of the screen content that was truncated. Use when screen context says 'Truncated — N more tokens available'. Returns only the continuation, not what you already have.",
+    inputSchema: {},
+  },
+  async () => {
+    const ctxPath = `${HOME}/.ivi/last-screen-context.txt`;
+    try {
+      const full = await Bun.file(ctxPath).text();
+      // Return only the content after the truncation point
+      const truncLimit = 6000;
+      if (full.length <= truncLimit) {
+        return textResult("Screen context was not truncated — you already have the full content.");
+      }
+      return textResult("(Continuation of screen content)\n" + full.slice(truncLimit));
+    } catch {
+      return textResult("No screen context available.");
+    }
+  },
+);
+
 // ===== Start =====
 
 const transport = new StdioServerTransport();
