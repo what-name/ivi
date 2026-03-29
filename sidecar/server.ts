@@ -194,6 +194,7 @@ let cliCumulativeCost = 0; // Track cumulative cost to compute per-turn delta
 type EventHandler = (event: any) => void;
 let activeHandler: EventHandler | null = null;
 let turnCounter = 0; // Monotonic turn ID — used to ignore stale events after interrupt
+let userInterrupted = false; // Set by POST /interrupt — prevents TTFT retry from swallowing user cancel
 
 function spawnCli() {
   if (cli) return;
@@ -480,6 +481,7 @@ async function processMessage(
   }
 
   const turnStart = Date.now();
+  userInterrupted = false;
 
   try {
     // Auto-reset on inactivity
@@ -522,13 +524,21 @@ async function processMessage(
     // Content accumulators for DB logging
     let thinkingText = "";
     let answerText = "";
-    let toolCalls: { name: string; input: string; output?: string }[] = [];
+    let toolCalls: { id?: string; name: string; input: string; output?: string }[] = [];
 
     // Tool state tracking
     let activeTool: string | null = null;
+    let activeToolId: string | null = null;
     let activeToolInput = "";
     let lastBlockType: string | null = null;
     let messageCount = 0;
+
+    // TTFT timeout / auto-retry state
+    const TTFT_TIMEOUTS = [10_000, 20_000, 30_000];
+    let ttftRetryAttempt = 0;
+    let ttftTimedOut = false;
+    let ttftTimer: ReturnType<typeof setTimeout> | null = null;
+    let ttftRetryLog: string[] = []; // accumulated retry messages, logged with the final turn
 
     // --- Event handler for this turn ---
     const thisTurn = ++turnCounter;
@@ -574,7 +584,13 @@ async function processMessage(
             // Activity with details emitted later at content_block_stop when we have full input
             if (lastBlockType === "tool_use") {
               activeTool = evt.content_block.name || "tool";
+              activeToolId = evt.content_block.id || null;
               activeToolInput = "";
+              // Cancel TTFT timer — API is responding (with a tool call)
+              if (!firstTokenAt) {
+                firstTokenAt = Date.now();
+                if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+              }
               emit({ type: "tool", name: activeTool, status: "start" });
               console.log(`[ivi] Tool start: ${activeTool}`);
             }
@@ -588,6 +604,7 @@ async function processMessage(
             if (delta?.type === "thinking_delta") {
               if (!firstTokenAt) {
                 firstTokenAt = Date.now();
+                if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
                 console.log(
                   `[ivi] TTFT: ${firstTokenAt - turnStart}ms (thinking)`,
                 );
@@ -602,6 +619,7 @@ async function processMessage(
             if (delta?.type === "text_delta") {
               if (!firstTokenAt) {
                 firstTokenAt = Date.now();
+                if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
               }
               if (!firstAnswerAt) {
                 firstAnswerAt = Date.now();
@@ -633,7 +651,7 @@ async function processMessage(
               const summary = toolSummary(activeTool, toolInput);
               emit({ type: "activity", summary });
               console.log(`[ivi] Tool: ${summary}`);
-              toolCalls.push({ name: activeTool, input: activeToolInput });
+              toolCalls.push({ id: activeToolId || undefined, name: activeTool, input: activeToolInput });
             }
             lastBlockType = null;
           }
@@ -647,10 +665,13 @@ async function processMessage(
               const output = typeof block.content === "string"
                 ? block.content
                 : JSON.stringify(block.content);
-              // Attach output to the most recent tool call
-              const lastTc = toolCalls[toolCalls.length - 1];
-              if (lastTc && !lastTc.output) {
-                lastTc.output = output;
+              // Match result to tool call by ID, fall back to first without output
+              const matchById = block.tool_use_id
+                ? toolCalls.find(tc => tc.id === block.tool_use_id)
+                : null;
+              const matchBySlot = matchById || toolCalls.find(tc => !tc.output);
+              if (matchBySlot) {
+                matchBySlot.output = output;
               } else {
                 toolCalls.push({ name: "unknown", input: "", output });
               }
@@ -661,6 +682,82 @@ async function processMessage(
 
         // ===== result: turn complete =====
         if (msg.type === "result") {
+          // TTFT timeout retry — if this result came from an interrupt we triggered,
+          // and we have retries left, send "continue" and keep waiting
+          // Skip retry if the user explicitly interrupted (POST /interrupt)
+          if (ttftTimedOut && !userInterrupted && ttftRetryAttempt < TTFT_TIMEOUTS.length) {
+            const attempt = ttftRetryAttempt; // for logging
+            ttftTimedOut = false;
+
+            // Check if this is the last timeout — if so, error out
+            if (attempt >= TTFT_TIMEOUTS.length - 1) {
+              console.log(`[ivi] TTFT timeout — all retries exhausted after ${TTFT_TIMEOUTS.reduce((a, b) => a + b, 0) / 1000}s`);
+              ttftRetryLog.push(`TTFT timeout — all ${TTFT_TIMEOUTS.length} attempts exhausted (${TTFT_TIMEOUTS.reduce((a, b) => a + b, 0) / 1000}s total)`);
+              // Log the failed turn + retry events to DB so they're queryable
+              try {
+                const elapsed = Date.now() - turnStart;
+                const sid = msg.session_id || cliSessionId;
+                insertTurn.run(sid, 0, 0, elapsed, 0, 0, 0, 0, 0, 0, 0, 0, "ttft_exhausted", "claude-haiku-4-5", "low");
+                const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
+                const tid = turnId?.id;
+                insertEvent.run(tid, sid, "user", content, null);
+                if (screenContext) insertEvent.run(tid, sid, "screen", screenContext, null);
+                for (const retryMsg of ttftRetryLog) {
+                  insertEvent.run(tid, sid, "retry", retryMsg, null);
+                }
+              } catch (e: any) {
+                console.error(`[ivi] Retry exhaustion DB write failed: ${e.message}`);
+              }
+              emit({ type: "error", content: "Something went wrong — couldn't get a response. Please try again." });
+              emit({ type: "done" });
+              resolve();
+              return;
+            }
+
+            console.log(`[ivi] TTFT timeout (${TTFT_TIMEOUTS[attempt] / 1000}s) — retrying (attempt ${attempt + 2}/${TTFT_TIMEOUTS.length})`);
+            emit({ type: "activity", summary: "Taking longer than expected, retrying..." });
+
+            ttftRetryLog.push(`TTFT timeout after ${TTFT_TIMEOUTS[attempt] / 1000}s (attempt ${attempt + 1}/${TTFT_TIMEOUTS.length})`);
+
+            // Reset accumulators for the retry
+            firstTokenAt = 0;
+            firstAnswerAt = 0;
+            emittedText = false;
+            thinkingText = "";
+            answerText = "";
+            toolCalls = [];
+            activeTool = null;
+            activeToolId = null;
+            activeToolInput = "";
+            lastBlockType = null;
+            messageCount = 0;
+
+            // Send "continue" — the original message is already in conversation history
+            cli!.stdin!.write(JSON.stringify({
+              type: "user",
+              message: { role: "user", content: [{ type: "text", text: "continue" }] },
+              session_id: msg.session_id || cliSessionId,
+              parent_tool_use_id: null,
+            }) + "\n");
+
+            // Set next timeout (capture value to avoid fragile closure over ttftRetryAttempt)
+            ttftRetryAttempt++;
+            const nextTimeout = TTFT_TIMEOUTS[ttftRetryAttempt];
+            ttftTimer = setTimeout(() => {
+              if (!firstTokenAt && cli?.stdin) {
+                ttftTimedOut = true;
+                console.log(`[ivi] TTFT timeout (${nextTimeout / 1000}s) — interrupting`);
+                cli.stdin.write(JSON.stringify({
+                  type: "control_request",
+                  request_id: `timeout-${Date.now()}`,
+                  request: { subtype: "interrupt" },
+                }) + "\n");
+              }
+            }, nextTimeout);
+
+            return; // Don't resolve — keep waiting for the retry
+          }
+
           // Close any still-active tool
           if (activeTool) {
             emit({ type: "tool", name: activeTool, status: "done" });
@@ -732,8 +829,8 @@ async function processMessage(
             const sid = msg.session_id || "";
             // User message (raw, without screen context prefix)
             insertEvent.run(tid, sid, "user", content, null);
-            // Screen context (only saved when it changed this turn)
-            if (screenContext && screenFingerprint && screenFingerprint !== lastScreenFingerprintBeforeTurn) {
+            // Screen context sent with this message (always saved — matches what the LLM received)
+            if (screenContext) {
               insertEvent.run(tid, sid, "screen", screenContext, null);
             }
             // Thinking (if any)
@@ -751,6 +848,10 @@ async function processMessage(
             if (answerText) {
               insertEvent.run(tid, sid, "assistant", answerText, null);
             }
+            // TTFT retry events (if any retries happened before this turn succeeded)
+            for (const retryMsg of ttftRetryLog) {
+              insertEvent.run(tid, sid, "retry", retryMsg, null);
+            }
           } catch (e: any) {
             console.error(`[ivi] Metrics DB write failed: ${e.message}`);
           }
@@ -762,6 +863,7 @@ async function processMessage(
 
         // ===== error =====
         if (msg.type === "error") {
+          if (ttftTimer) clearTimeout(ttftTimer);
           const errMsg =
             msg.message || msg.error || JSON.stringify(msg);
           console.error(`[ivi] CLI error: ${errMsg}`);
@@ -784,9 +886,24 @@ async function processMessage(
     };
     cli!.stdin!.write(JSON.stringify(message) + "\n");
 
-    // Wait for turn to complete
+    // Start TTFT timeout — if no first token within limit, interrupt and retry
+    ttftTimer = setTimeout(() => {
+      if (!firstTokenAt && cli?.stdin) {
+        ttftTimedOut = true;
+        console.log(`[ivi] TTFT timeout (${TTFT_TIMEOUTS[0] / 1000}s) — interrupting`);
+        cli.stdin.write(JSON.stringify({
+          type: "control_request",
+          request_id: `timeout-${Date.now()}`,
+          request: { subtype: "interrupt" },
+        }) + "\n");
+      }
+    }, TTFT_TIMEOUTS[0]);
+
+    // Wait for turn to complete (retries happen inside the handler)
     await turnDone;
+    if (ttftTimer) clearTimeout(ttftTimer);
   } catch (err: any) {
+    if (ttftTimer) clearTimeout(ttftTimer);
     const msg = err.message || String(err);
     if (
       msg.toLowerCase().includes("cancel") ||
@@ -870,7 +987,8 @@ const server = Bun.serve({
     // the next message. Same mechanism as Escape in interactive Claude Code.
     if (req.method === "POST" && url.pathname === "/interrupt") {
       if (activeHandler && cli?.stdin) {
-        console.log("[ivi] Interrupting via control_request");
+        userInterrupted = true;
+        console.log("[ivi] Interrupting via control_request (user-initiated)");
         const interruptMsg = {
           type: "control_request",
           request_id: `interrupt-${Date.now()}`,

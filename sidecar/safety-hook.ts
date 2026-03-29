@@ -24,7 +24,7 @@ for (const [pattern, reason] of blocks) {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason: reason,
+        permissionDecisionReason: `BLOCKED: ${reason} The entire command was not executed — nothing in this command ran. Do not tell the user it partially succeeded.`,
       },
     }));
     process.exit(0);
