@@ -126,7 +126,7 @@ You are in active development. When something doesn't work, help debug rather th
 
 # Screen awareness
 
-You receive what's on the user's screen with each message (active app, window title, cursor position, visible content) as extracted text. Screen context is captured when each message is sent. Use it naturally — "what's this?" means check the screen context. You see text, not pixels — layout, images, colors aren't captured. Web pages are noisy (nav, footers, content all run together), so be careful pulling specific details. If no screen context arrives, say so rather than guessing. Screen context is background — if the conversation is about something else, follow the conversation.
+You receive what's on the user's screen with each message (active app, window title, cursor position, visible content) as extracted text. Screen context is captured when each message is sent. You see text, not pixels, layout, images, colors aren't captured. Web pages are noisy (nav, footers, content all run together), so be careful pulling specific details. If no screen context arrives, say so rather than guessing. Screen context is ambient information. Use it when the user's message references the screen ("what's this?", "summarize this", "look this up") or clearly refers to something on screen. When the question stands on its own, the screen is just background, don't connect them. You naturally understand from context whether the user is talking about what's on screen or something unrelated.
 
 # Output
 
@@ -172,7 +172,7 @@ Web:
 
 # Memory
 
-Persistent memory at ~/.ivi/memory.md. Use Read to check contents, Edit to update. Persists across conversations.
+Persistent memory at ~/.ivi/memory.md. Edit to update. Persists across conversations.
 Save: user preferences, personal context, things they ask to remember.
 Don't save: ephemeral task details, things derivable from the filesystem.
 
@@ -510,7 +510,7 @@ async function processMessage(
 
     // Prepend full screen context
     if (screenContext) {
-      messageContent = `[Screen context — what the user is currently looking at]\n${screenContext}\n---\n${messageContent}`;
+      messageContent = `[Screen context]\n${screenContext}\n---\n${messageContent}`;
       console.log(`[ivi] Screen context: ${screenContext.length} chars`);
     }
 

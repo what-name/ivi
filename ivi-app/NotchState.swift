@@ -181,9 +181,10 @@ class NotchState: ObservableObject {
         sidecar.newConversation()
     }
 
-    /// Start screen context capture in background. Called on first keystroke or Control press.
+    /// Start (or restart) screen context capture in background.
+    /// Called on hotkey press and first keystroke — always captures fresh.
     func startScreenCapture() {
-        guard !hasStartedCapture else { return }
+        screenCaptureTask?.cancel()
         hasStartedCapture = true
         screenCaptureTask = Task.detached(priority: .userInitiated) {
             return ScreenContext.capture()
