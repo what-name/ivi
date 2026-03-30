@@ -9,10 +9,6 @@ packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
-  kokoro-ios:
-    path: audio-test/kokoro-ios
-  MisakiSwift:
-    path: audio-test/MisakiSwift
 targets:
   ivi:
     type: application
@@ -32,7 +28,5 @@ targets:
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
     dependencies:
       - package: FluidAudio
-      - package: kokoro-ios
-        product: KokoroSwift
     entitlements:
       path: ivi-app/ivi.entitlements
