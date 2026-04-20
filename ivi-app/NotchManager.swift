@@ -188,8 +188,11 @@ final class NotchManager: ObservableObject {
                 if let notch {
                     await notch.compact()
                 }
-                self.isTransitioning = false
             }
+            // Clear transitioning optimistically — as far as NotchManager is
+            // concerned, state is now "compact" and further toggles can run.
+            // The compact animation continues in the background.
+            isTransitioning = false
             return
         }
 
@@ -201,8 +204,11 @@ final class NotchManager: ObservableObject {
             if let currentNotch {
                 await currentNotch.hide()
             }
-            self.isTransitioning = false
         }
+        // Clear synchronously — a quick re-press during the close animation
+        // should be able to immediately schedule a new show(). The closing
+        // panel's Task retains itself via the capture, so it completes cleanly.
+        isTransitioning = false
     }
 
     /// Expand from compact back to full
@@ -269,14 +275,19 @@ final class NotchManager: ObservableObject {
 
     private func focusInput() {
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            for window in NSApp.windows where window.isVisible && window.level.rawValue >= NSWindow.Level.floating.rawValue {
-                window.makeKey()
-                break
+
+        // NSPanels at floating level are inconsistent about becoming key on first
+        // show — sometimes the text field's FocusState doesn't resolve because the
+        // window isn't first-responder yet. Retry at three intervals so at least
+        // one attempt lands after the panel has finished animating in.
+        for delay in [0.08, 0.22, 0.45] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                for window in NSApp.windows where window.isVisible && window.level.rawValue >= NSWindow.Level.floating.rawValue {
+                    window.makeKey()
+                    break
+                }
+                NotchState.shared.shouldFocusInput = true
             }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            NotchState.shared.shouldFocusInput = true
         }
     }
 }

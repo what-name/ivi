@@ -25,293 +25,306 @@ extension Color {
     }
 }
 
-// MARK: - Main Expanded View
+// MARK: - Card surface color
+
+private let cardFill: Color = Color(hex: 0x141217)
+
+// MARK: - NotchExpandedView
 
 struct NotchExpandedView: View {
     @ObservedObject private var state = NotchState.shared
+    @ObservedObject private var voice = VoiceManager.shared
     @FocusState private var isInputFocused: Bool
 
-    private let maxResponseHeight: CGFloat = 420
-    private let viewWidth: CGFloat = 580
+    private let viewWidth: CGFloat = 410
+    private let maxAnswerHeight: CGFloat = 320
+
+    // Apple's concentric-radii rule: innerRadius = outerRadius - inset.
+    // Outer notch bottom corner is 22pt; with 6pt inset the inner radius
+    // is 16pt so the inner and outer curves stay parallel.
+    private static let horizontalInset: CGFloat = 6
+    fileprivate static let innerCornerRadius: CGFloat = 16
 
     var body: some View {
         VStack(spacing: 0) {
-            inputArea
-                .zIndex(1)
+            InputCard(
+                text: $state.inputText,
+                isFocused: $isInputFocused,
+                isLoading: state.isLoading,
+                onSubmit: state.submit
+            )
+            .padding(.horizontal, Self.horizontalInset)
+            .padding(.top, 6)
 
-            if state.hasMessages {
-                // Thin accent line
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                ARC.cyan.opacity(0.0),
-                                ARC.cyan.opacity(0.25),
-                                ARC.orange.opacity(0.2),
-                                ARC.cyan.opacity(0.0),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(height: 0.5)
-
-                messagesArea
-                    .frame(maxHeight: maxResponseHeight)
-            }
+            belowContent
         }
         .frame(width: viewWidth)
         .background(Color.black)
-        .onChange(of: state.shouldFocusInput) { _, shouldFocus in
-            if shouldFocus {
+        .onChange(of: state.shouldFocusInput) { _, should in
+            guard should else { return }
+            // Toggle-then-reset forces FocusState to re-resolve even if the
+            // field is already nominally focused — NSPanels are flaky about
+            // propagating first-responder state on re-show.
+            isInputFocused = false
+            DispatchQueue.main.async {
                 isInputFocused = true
-                state.shouldFocusInput = false
+            }
+            state.shouldFocusInput = false
+        }
+        .onChange(of: state.inputText) { oldValue, newValue in
+            if oldValue.isEmpty && !newValue.isEmpty {
+                state.startScreenCapture()
             }
         }
     }
 
-    // MARK: - Input Area
-
-    private var inputArea: some View {
-        HStack(spacing: 10) {
-            if state.isRecording {
-                // Recording indicator — pulsing red dot
-                RecordingIndicator()
-                    .frame(width: 16, height: 16)
-
-                Text("Listening...")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(ARC.red.opacity(0.9))
-
-                Spacer()
-
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 14))
-                    .foregroundColor(ARC.red.opacity(0.7))
-            } else {
-                // Accent mark — small vertical stripe
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(
-                        LinearGradient(
-                            colors: [ARC.orange, ARC.yellow],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: 2, height: 16)
-
-                TextField("Ask anything...", text: $state.inputText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15, weight: .medium, design: .default))
-                    .foregroundColor(ARC.cream)
-                    .focused($isInputFocused)
-                    .onAppear {
-                        // Grab focus when view appears (new mount or reopen)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            isInputFocused = true
-                        }
-                    }
-                    .onSubmit {
-                        state.submit()
-                    }
-                    .onChange(of: state.inputText) { oldValue, newValue in
-                        if oldValue.isEmpty && !newValue.isEmpty {
-                            state.startScreenCapture()
-                        }
-                    }
-
-                if state.isLoading {
-                    LoadingSpinner()
-                        .frame(width: 16, height: 16)
-                } else if !state.inputText.isEmpty {
-                    Button(action: { state.submit() }) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(ARC.cream.opacity(0.4))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+    @ViewBuilder
+    private var belowContent: some View {
+        if showThinking {
+            ThinkingTicker(line: currentActivityLine)
+                .padding(.horizontal, Self.horizontalInset + 4)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+        } else if let answer = currentAnswer {
+            AnswerCard(text: answer)
+                .frame(maxHeight: maxAnswerHeight)
+                .padding(.horizontal, Self.horizontalInset)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+        } else {
+            Color.clear.frame(height: 6)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
     }
 
-    // MARK: - Messages Area
+    /// True while ivi is processing a turn but no response text has started.
+    /// During this window the mascot wobbles and the ticker shows the active verb.
+    private var showThinking: Bool {
+        state.isStreaming && state.streamingText.isEmpty
+    }
 
-    private var messagesArea: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    ForEach(state.messages) { msg in
-                        MessageBubble(message: msg)
-                            .id(msg.id)
-                    }
+    private var currentActivityLine: String {
+        state.activeTool ?? "thinking…"
+    }
 
-                    if state.isStreaming {
-                        VStack(alignment: .leading, spacing: 6) {
-                            // Activity summaries (tool use feedback)
-                            ForEach(Array(state.activitySummaries.enumerated()), id: \.offset) { _, summary in
-                                ActivityLine(summary: summary)
-                            }
+    private var currentAnswer: String? {
+        if !state.streamingText.isEmpty { return state.streamingText }
+        return state.messages.reversed().first { $0.role == "assistant" }?.content
+    }
+}
 
-                            if !state.streamingText.isEmpty {
-                                SelectableMarkdown(text: state.streamingText)
-                            } else {
-                                // Still waiting for text — show dots
-                                HStack(spacing: 6) {
-                                    StreamingDots()
-                                    if let tool = state.activeTool {
-                                        Text(tool)
-                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                            .foregroundColor(ARC.cyan.opacity(0.6))
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        }
-                        .id("streaming")
-                    }
+// MARK: - Input Card
 
-                    Color.clear.frame(height: 8).id("bottom")
+private struct InputCard: View {
+    @Binding var text: String
+    @FocusState.Binding var isFocused: Bool
+    var isLoading: Bool
+    var onSubmit: () -> Void
+
+    /// Amplitude values — drive the dash + recording border.
+    @ObservedObject private var voice = VoiceManager.shared
+    /// `state.isRecording` is gated by the 150ms commit work item in App.swift,
+    /// so it only flips true once the press has committed to "this is a hold".
+    @ObservedObject private var state = NotchState.shared
+
+    /// Tracks the previous recording state so we can cross-fade on flip.
+    /// Screensaver-level panels don't respect `withAnimation`, so the morph
+    /// is driven by a TimelineView reading elapsed-since-flip.
+    @State private var previousRecording: Bool = false
+    @State private var transitionStart: Date = .distantPast
+
+    private let transitionDuration: Double = 0.22
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let elapsed = timeline.date.timeIntervalSince(transitionStart)
+            let progress = min(1.0, elapsed / transitionDuration)
+            // easeOutCubic — snappier than linear, softer than spring
+            let eased = 1 - pow(1 - progress, 3)
+            let inFlight = progress < 1.0 && previousRecording != state.isRecording
+
+            ZStack {
+                if inFlight {
+                    pill(recording: previousRecording)
+                        .opacity(1 - eased)
+                        .scaleEffect(1 - 0.03 * eased)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
+                pill(recording: state.isRecording)
+                    .opacity(inFlight ? eased : 1.0)
+                    .scaleEffect(inFlight ? (0.97 + 0.03 * eased) : 1.0)
             }
-            .mask(
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 16)
+        }
+        .onChange(of: state.isRecording) { oldValue, _ in
+            previousRecording = oldValue
+            transitionStart = Date()
+        }
+    }
+
+    /// The full pill rendered for one specific state. Both states share the
+    /// same fill + corner radius so the background reads as stable; only the
+    /// content and border cross-fade.
+    @ViewBuilder
+    private func pill(recording: Bool) -> some View {
+        pillContent(recording: recording)
+            .frame(maxWidth: .infinity, minHeight: 22)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                        .fill(cardFill)
+                    if recording {
+                        innerRedWash
+                    }
                 }
             )
-            .onChange(of: state.streamingText) { _, _ in
-                proxy.scrollTo("bottom", anchor: .bottom)
+            .overlay(pillBorder(recording: recording))
+            .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
+    }
+
+    /// Soft radial red wash inside the pill — breathes even in silence,
+    /// intensifies with amplitude + peak so loud moments feel hot.
+    private var innerRedWash: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 1.2)  // ~0.83Hz
+            let amp = Double(voice.audioLevel)
+            let peak = Double(voice.audioPeak)
+            let wash = 0.05 + amp * 0.40 + peak * 0.15 + breath * 0.05
+
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            ARC.red.opacity(wash),
+                            ARC.red.opacity(wash * 0.5),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 260
+                    )
+                )
+                .blendMode(.plusLighter)
+        }
+    }
+
+    @ViewBuilder
+    private func pillContent(recording: Bool) -> some View {
+        if recording {
+            HStack {
+                Spacer(minLength: 0)
+                DashMascot(mode: .voice(
+                    amp: Double(voice.audioLevel),
+                    peak: Double(voice.audioPeak)
+                ))
+                .frame(height: 18)
+                Spacer(minLength: 0)
             }
-            .onChange(of: state.messages.count) { _, _ in
+        } else {
+            HStack(spacing: 10) {
+                TextField("Ask anything…", text: $text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundColor(ARC.cream)
+                    .focused($isFocused)
+                    .onSubmit(onSubmit)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pillBorder(recording: Bool) -> some View {
+        if recording {
+            recordingBorder
+        } else {
+            auroraBorderView
+        }
+    }
+
+    /// Red stroke with a three-layer halo that breathes + reacts hard to mic.
+    /// Baseline breath keeps it alive in silence; amp drives thickness and mid
+    /// halo; peak snaps the outer aura wide on loud syllables.
+    private var recordingBorder: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 1.2)   // ~0.83Hz
+            let amp = Double(voice.audioLevel)
+            let peak = Double(voice.audioPeak)
+            let energy = max(amp, breath * 0.30)
+
+            // Stroke width is locked — varying it makes the pill edge shimmy
+            // because strokeBorder draws inward. Amplitude lives in the glow.
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .strokeBorder(
+                    ARC.red.opacity(0.55 + energy * 0.45),
+                    lineWidth: 1.5
+                )
+                // Tight inner glow — sharpest, tracks amp closely
+                .shadow(
+                    color: ARC.red.opacity(0.45 + amp * 0.55),
+                    radius: 4 + CGFloat(amp) * 20
+                )
+                // Mid halo — broader falloff, amp + breath
+                .shadow(
+                    color: ARC.red.opacity(0.25 + energy * 0.40),
+                    radius: 10 + CGFloat(amp) * 28
+                )
+                // Outer aura — snaps wide on peaks
+                .shadow(
+                    color: ARC.red.opacity(0.15 + energy * 0.28 + peak * 0.35),
+                    radius: 20 + CGFloat(amp) * 18 + CGFloat(peak) * 32
+                )
+        }
+    }
+
+    private var auroraBorderView: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let phase = (t.truncatingRemainder(dividingBy: 6.0)) / 6.0
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .strokeBorder(
+                    AngularGradient(
+                        gradient: Gradient(colors: [
+                            ARC.cyan, ARC.blue, ARC.orange, ARC.yellow, ARC.red, ARC.cyan
+                        ]),
+                        center: .center,
+                        angle: .degrees(phase * 360)
+                    ),
+                    lineWidth: 1.5
+                )
+        }
+    }
+}
+
+// MARK: - Answer Card
+
+private struct AnswerCard: View {
+    let text: String
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                SelectableMarkdown(text: text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                Color.clear.frame(height: 1).id("bottom")
+            }
+            .onChange(of: text) { _, _ in
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
             .onAppear {
-                // Scroll to bottom without animation — both immediately and after layout settles
                 proxy.scrollTo("bottom", anchor: .bottom)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
             }
         }
-    }
-}
-
-// MARK: - Message Bubble
-
-struct MessageBubble: View {
-    let message: Message
-
-    var body: some View {
-        if message.role == "user" {
-            HStack {
-                Spacer(minLength: 60)
-                Text(message.content)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(ARC.cream)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.white.opacity(0.1))
-                    )
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                if !message.activities.isEmpty {
-                    ForEach(Array(message.activities.enumerated()), id: \.offset) { _, summary in
-                        ActivityLine(summary: summary)
-                    }
-                }
-                SelectableMarkdown(text: message.content)
-            }
-        }
-    }
-}
-
-// MARK: - Activity Line
-
-struct ActivityLine: View {
-    let summary: String
-
-    var body: some View {
-        Text(summary)
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundColor(ARC.cream.opacity(0.35))
-            .lineLimit(1)
-    }
-}
-
-// MARK: - Loading Spinner
-// Uses TimelineView for frame-driven animation — withAnimation silently fails
-// inside DynamicNotchKit's .screenSaver NSPanel context
-
-struct LoadingSpinner: View {
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let angle = (t.truncatingRemainder(dividingBy: 0.8)) / 0.8 * 360
-
-            Circle()
-                .trim(from: 0, to: 0.65)
-                .stroke(
-                    AngularGradient(
-                        colors: [ARC.orange, ARC.cyan, ARC.orange.opacity(0.1)],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-                )
-                .rotationEffect(.degrees(angle))
-        }
-    }
-}
-
-// MARK: - Recording Indicator
-
-struct RecordingIndicator: View {
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let pulse = 0.5 + 0.5 * sin(t * 3) // ~0.5Hz pulse
-
-            Circle()
-                .fill(ARC.red)
-                .frame(width: 8, height: 8)
-                .scaleEffect(0.8 + 0.3 * pulse)
-                .opacity(0.6 + 0.4 * pulse)
-        }
-    }
-}
-
-// MARK: - Streaming Dots
-
-struct StreamingDots: View {
-    private let colors: [Color] = [ARC.orange, ARC.yellow, ARC.cyan]
-
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let phase = CGFloat(t.truncatingRemainder(dividingBy: 1.2) / 1.2)
-
-            HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { i in
-                    let offset = CGFloat(i) / 3.0
-                    let adjusted = (phase + offset).truncatingRemainder(dividingBy: 1.0)
-                    let scale = 0.6 + 0.4 * sin(adjusted * .pi)
-                    let opacity = 0.4 + 0.6 * sin(adjusted * .pi)
-
-                    Circle()
-                        .fill(colors[i])
-                        .frame(width: 5, height: 5)
-                        .scaleEffect(scale)
-                        .opacity(opacity)
-                }
-            }
-        }
+        .background(
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .fill(cardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
     }
 }

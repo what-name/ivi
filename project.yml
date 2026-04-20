@@ -26,6 +26,10 @@ targets:
         CODE_SIGN_IDENTITY: "Apple Development"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
+        # Prevent Xcode 16 from injecting __preview.dylib into the Debug build —
+        # without it, `open ivi.app` crashes on dyld because the dylib only exists
+        # when launched from Xcode itself.
+        ENABLE_DEBUG_DYLIB: "NO"
     dependencies:
       - package: FluidAudio
     entitlements:

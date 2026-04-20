@@ -27,6 +27,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Load speech models in background
         VoiceManager.shared.loadModels()
+        // Pre-allocate the AVAudioEngine graph (no tap installed yet, no mic dot).
+        // Removes 20-60ms of cold-start cost from the first voice recording.
+        VoiceManager.shared.warmUp()
 
         // Menu bar icon — ivi "--" eyes
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -248,10 +251,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Track hotkey hold state for push-to-talk
     private var controlDownTime: Date?
     private var isVoiceRecording = false
-    /// Minimum hold duration to keep a recording. Below this = tap (toggle notch), discard audio.
-    /// For modifier-only hotkeys, Hex uses 0.3s to avoid OS shortcut conflicts.
-    /// For key+modifier hotkeys, 0.2s is fine. We use 0.2s since Control has few OS conflicts.
-    private static let minimumKeyTime: TimeInterval = 0.2
+    /// Pending commit-to-recording work item — scheduled on keyDown, fires at
+    /// `minimumKeyTime` if the key is still held. Cancelled on keyUp so a tap
+    /// never actually starts the mic (no engine.start, no orange dot).
+    private var recordingCommitWorkItem: DispatchWorkItem?
+    /// Minimum hold duration before we commit to a voice recording. Below this
+    /// the press is treated as a tap → toggle the notch, no mic ever runs.
+    /// 150ms is the sweet spot: feels instant, long enough that Ctrl+A / Ctrl+E
+    /// combos (80-120ms typical inter-key delay) don't false-positive as holds.
+    private static let minimumKeyTime: TimeInterval = 0.15
     /// Whether the hotkey is being held (not as a modifier for Ctrl+C etc.)
     /// Accessed only from the event tap's runloop thread, so no synchronization needed.
     nonisolated(unsafe) private static var controlActive = false
@@ -480,63 +488,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     static weak var shared: AppDelegate?
 
-    /// Delay before showing recording indicator — prevents red flash on quick taps.
-    /// Mic starts immediately (zero voice latency), only the visual is debounced.
-    private static let recordingIndicatorDelay: TimeInterval = 0.05
-
     func handleControlDown() {
         // Ignore if already tracking
         guard controlDownTime == nil else { return }
         controlDownTime = Date()
         NotchState.shared.startScreenCapture()
-
-        // Start recording IMMEDIATELY — Hex pattern: act on press, decide on release.
-        // If this turns out to be a quick tap, we discard the audio on release.
-        isVoiceRecording = true
-        logger.info("Hotkey pressed — starting voice recording immediately")
         NotchManager.shared.showPassive()
-        VoiceManager.shared.startRecording()
 
-        // Defer interrupt until we know this is a real hold, not a quick tap.
-        // Quick taps (< minimumKeyTime) just toggle the notch — no interrupt.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.minimumKeyTime) { [weak self] in
-            guard let self, self.isVoiceRecording else { return }
-            // Still holding — this is a real PTT. Interrupt now so voice replaces current response.
+        // Schedule a commit: if still held at +minimumKeyTime, start the mic
+        // and flip the recording UI. Cancelled on keyUp if the user releases
+        // first — so taps never open the mic (no orange dot, no red flash).
+        let commit = DispatchWorkItem { [weak self] in
+            guard let self, self.controlDownTime != nil else { return }
+            logger.info("Committing to voice recording after \(Int(Self.minimumKeyTime * 1000))ms hold")
+            self.isVoiceRecording = true
+            // Interrupt any in-flight response — voice replaces it.
             SidecarService.shared.interrupt()
             NotchState.shared.clearStreaming()
-        }
-
-        // Delay the red recording indicator — quick taps release before this fires
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.recordingIndicatorDelay) { [weak self] in
-            guard let self, self.isVoiceRecording else { return }
+            VoiceManager.shared.startRecording()
             NotchState.shared.isRecording = true
+            self.recordingCommitWorkItem = nil
         }
+        recordingCommitWorkItem = commit
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.minimumKeyTime, execute: commit)
     }
 
     func handleControlUp() {
         let downTime = controlDownTime
         controlDownTime = nil
 
-        guard isVoiceRecording else {
-            // Not recording (was cancelled by combo) — nothing to do
-            return
-        }
+        // Cancel the pending commit. If it hasn't fired yet, the mic never
+        // started — this was a tap, and we fall through to `toggle()`.
+        recordingCommitWorkItem?.cancel()
+        recordingCommitWorkItem = nil
 
-        isVoiceRecording = false
-        NotchState.shared.isRecording = false
-
-        let elapsed = downTime.map { Date().timeIntervalSince($0) } ?? 0
-
-        if elapsed < Self.minimumKeyTime {
-            // Too short — this was a tap, not a hold.
-            // Discard the recording, toggle notch instead.
-            logger.info("Quick tap (\(Int(elapsed * 1000))ms < \(Int(Self.minimumKeyTime * 1000))ms) — discarding recording, toggling notch")
-            VoiceManager.shared.cancelRecording()
-            NotchManager.shared.toggle()
-        } else {
-            // Real hold — stop recording and transcribe.
-            // NEVER cancel transcriptions. If user re-holds quickly,
-            // this transcription still completes and sends. Nothing is lost.
+        if isVoiceRecording {
+            // Past the commit threshold — we're actually recording. Transcribe.
+            isVoiceRecording = false
+            NotchState.shared.isRecording = false
+            let elapsed = downTime.map { Date().timeIntervalSince($0) } ?? 0
             logger.info("Released after \(Int(elapsed * 1000))ms — stopping recording, transcribing")
             Task { @MainActor in
                 if let text = await VoiceManager.shared.stopAndTranscribe() {
@@ -544,13 +534,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     NotchState.shared.submit()
                 }
             }
+        } else {
+            // Tap — mic was never started, just toggle the notch.
+            let elapsed = downTime.map { Date().timeIntervalSince($0) } ?? 0
+            logger.info("Tap (\(Int(elapsed * 1000))ms) — toggling notch")
+            NotchManager.shared.toggle()
         }
     }
 
     func cancelVoiceRecording() {
+        // Kill the pending commit first — a combo during the 150ms ambiguity
+        // window should never promote to recording.
+        recordingCommitWorkItem?.cancel()
+        recordingCommitWorkItem = nil
+        controlDownTime = nil
+
         guard isVoiceRecording else { return }
         isVoiceRecording = false
-        controlDownTime = nil
         logger.info("Voice recording cancelled — Ctrl+key combo detected")
         NotchState.shared.isRecording = false
         VoiceManager.shared.cancelRecording()
