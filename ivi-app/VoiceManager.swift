@@ -45,8 +45,53 @@ final class VoiceManager: ObservableObject {
     /// after the input tap is installed.
     func warmUp() {
         guard audioEngine == nil else { return }
-        audioEngine = AVAudioEngine()
+        let engine = AVAudioEngine()
+        audioEngine = engine
+        observeConfigurationChange(on: engine)
         log.info("AVAudioEngine allocated")
+    }
+
+    // MARK: - Engine invalidation (sleep/wake, device swap, route change)
+
+    /// CoreAudio fires `.AVAudioEngineConfigurationChange` when the graph is
+    /// invalidated — headphones (un)plugged, AirPods connect, sleep/wake,
+    /// sample-rate change, media services reset. After that notification the
+    /// engine is no longer usable; next `startRecording` will throw NSException
+    /// from `installTap` (our previous crash pattern). Observing the event lets
+    /// us tear the engine down *before* the user hits the hotkey, so recording
+    /// just rebuilds fresh on the next press instead of killing the app.
+    private var configObserver: NSObjectProtocol?
+    private func observeConfigurationChange(on engine: AVAudioEngine) {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.invalidateEngine(reason: "configuration change") }
+        }
+    }
+
+    /// Tear the engine down. Next `startRecording` lazily rebuilds it.
+    private func invalidateEngine(reason: String) {
+        log.info("Invalidating AVAudioEngine: \(reason, privacy: .public)")
+        engineStartTask?.cancel()
+        engineStartTask = nil
+        if let engine = audioEngine {
+            if engine.isRunning { engine.stop() }
+            // Best-effort tap removal. removeTap is a no-op if none is installed.
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+            self.configObserver = nil
+        }
+        audioEngine = nil
+        tapInstalled = false
+        isRecording = false
+        audioBuffers = []
+        audioLevel = 0
+        audioPeak = 0
     }
 
     // MARK: - Model Loading
@@ -82,7 +127,9 @@ final class VoiceManager: ObservableObject {
 
         // Fallback if warmUp wasn't called — construct on the fly.
         if audioEngine == nil {
-            audioEngine = AVAudioEngine()
+            let engine = AVAudioEngine()
+            audioEngine = engine
+            observeConfigurationChange(on: engine)
         }
         guard let engine = audioEngine else { return }
 
@@ -91,35 +138,53 @@ final class VoiceManager: ObservableObject {
         audioPeak = 0
 
         let inputNode = engine.inputNode
+        // Read format fresh every time — sample rate can change under us
+        // (AirPods connect, external interface swap) even without the config-
+        // change notification firing in time for the next press.
         let format = inputNode.outputFormat(forBus: 0)
 
-        // installTap is cheap and does NOT open the input device.
-        // The orange privacy indicator appears only on engine.start().
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
-            self.audioBuffers.append(buffer)
+        // Defensive: clear any lingering tap before installing. removeTap is a
+        // safe no-op when no tap is installed. Catches state desync gaps the
+        // config-change observer might miss (race between notification and
+        // user pressing the hotkey).
+        inputNode.removeTap(onBus: 0)
+        tapInstalled = false
 
-            // Extract levels for the mascot pulse.
-            //
-            // Use a perceptual curve (sqrt-ish) instead of linear scaling —
-            // human hearing is logarithmic, so a linear amplitude map makes
-            // quiet speech look nearly identical to silence and only shouts
-            // hit peak. `pow(x, 0.45)` compresses the loud end and expands
-            // the quiet end; normal speech (RMS ~0.05-0.15) now occupies
-            // the 0.5-0.85 visible range, shouts still clamp to 1.0.
-            let rms = Self.rmsStatic(buffer)
-            let peak = Self.peakStatic(buffer)
-            let scaledLevel = min(1.0, Float(pow(Double(rms), 0.45)) * 2.0)
-            let scaledPeak  = min(1.0, Float(pow(Double(peak), 0.5))  * 1.8)
-
-            Task { @MainActor [weak self] in
+        // installTap throws NSException on invalid state (tap already installed,
+        // bad format, engine in unrecoverable state). Swift can't catch
+        // NSException natively, so without this shim the app dies with SIGABRT.
+        // With it, we rebuild the engine and let the user retry.
+        var installError: NSError?
+        let installed = ObjCExceptionTry({
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
                 guard let self else { return }
-                let smooth: Float = 0.55  // ~60ms to 90% — tracks syllables, kills pixel jitter
-                self.audioLevel = self.audioLevel * (1 - smooth) + scaledLevel * smooth
-                self.audioPeak *= 0.55    // snappier decay so peaks punctuate
-                if scaledPeak > self.audioPeak { self.audioPeak = scaledPeak }
+                self.audioBuffers.append(buffer)
+
+                // Perceptual amplitude curve — human hearing is logarithmic,
+                // so linear scaling wastes the visible range on quiet speech.
+                // pow(x, 0.45) stretches quiet end, compresses loud end.
+                let rms = Self.rmsStatic(buffer)
+                let peak = Self.peakStatic(buffer)
+                let scaledLevel = min(1.0, Float(pow(Double(rms), 0.45)) * 2.0)
+                let scaledPeak  = min(1.0, Float(pow(Double(peak), 0.5))  * 1.8)
+
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let smooth: Float = 0.55
+                    self.audioLevel = self.audioLevel * (1 - smooth) + scaledLevel * smooth
+                    self.audioPeak *= 0.55
+                    if scaledPeak > self.audioPeak { self.audioPeak = scaledPeak }
+                }
             }
+        }, &installError)
+
+        if !installed {
+            let reason = installError?.localizedDescription ?? "unknown"
+            log.error("installTap threw NSException: \(reason, privacy: .public) — rebuilding engine")
+            invalidateEngine(reason: "installTap NSException: \(reason)")
+            return
         }
+
         tapInstalled = true
         isRecording = true
 

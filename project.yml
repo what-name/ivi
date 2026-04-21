@@ -30,6 +30,11 @@ targets:
         # without it, `open ivi.app` crashes on dyld because the dylib only exists
         # when launched from Xcode itself.
         ENABLE_DEBUG_DYLIB: "NO"
+        # Swift-Obj-C interop so Swift can @try/@catch NSException via ObjCException.
+        # CoreAudio throws NSException on invalid installTap — without this shim
+        # those throws become SIGABRT and kill the app.
+        SWIFT_OBJC_BRIDGING_HEADER: ivi-app/ivi-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: "YES"
     dependencies:
       - package: FluidAudio
     entitlements:

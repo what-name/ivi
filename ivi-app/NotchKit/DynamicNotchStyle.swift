@@ -27,15 +27,15 @@ enum DynamicNotchStyle: Sendable {
     }
 
     var openingAnimation: Animation {
-        .snappy(duration: 0.35)
+        .snappy(duration: 0.25)
     }
 
     var closingAnimation: Animation {
-        .smooth(duration: 0.25)
+        .smooth(duration: 0.18)
     }
 
     var conversionAnimation: Animation {
-        .snappy(duration: 0.35)
+        .snappy(duration: 0.25)
     }
 }
 

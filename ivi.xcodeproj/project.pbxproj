@@ -22,6 +22,7 @@
 		4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */; };
 		5BFAD156EFF45BCB81755810 /* AuroraBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A55CA00A7523F79645732F /* AuroraBorder.swift */; };
 		64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879BA2208D5D008359B626B6 /* ScreenContext.swift */; };
+		66FA09638C7FE49A8E315F66 /* ObjCException.m in Sources */ = {isa = PBXBuildFile; fileRef = 05BA7E79EB771493363714C9 /* ObjCException.m */; };
 		690629A221C0B2D3AF0614E8 /* ThinkingTicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3C5262AB9E70E3D777261D /* ThinkingTicker.swift */; };
 		741BDF40B57DA62DFD9A7C58 /* DynamicNotchInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80C30EF15F155DD503A0719 /* DynamicNotchInfo.swift */; };
 		810C8CD3BC2F87E7D7ABB02F /* DynamicNotchControllable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E580CFFF1DF3537B702113D /* DynamicNotchControllable.swift */; };
@@ -41,7 +42,9 @@
 
 /* Begin PBXFileReference section */
 		01A55CA00A7523F79645732F /* AuroraBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraBorder.swift; sourceTree = "<group>"; };
+		05BA7E79EB771493363714C9 /* ObjCException.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCException.m; sourceTree = "<group>"; };
 		08A36697CB43483BFF79C013 /* NotchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchState.swift; sourceTree = "<group>"; };
+		1551D869329AEFE4A98E9866 /* ObjCException.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ObjCException.h; sourceTree = "<group>"; };
 		1E39195D77045CD0BEAD583B /* DynamicNotchInfo+HelperViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DynamicNotchInfo+HelperViews.swift"; sourceTree = "<group>"; };
 		1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchManager.swift; sourceTree = "<group>"; };
 		2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceManager.swift; sourceTree = "<group>"; };
@@ -52,6 +55,7 @@
 		61C0416B26DD1E33C5CF7573 /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
 		70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidecarService.swift; sourceTree = "<group>"; };
 		78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchView.swift; sourceTree = "<group>"; };
+		84B66F9D0BDC56537176C3EC /* ivi-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "ivi-Bridging-Header.h"; sourceTree = "<group>"; };
 		84CC27FCB653FD9E61C4A36D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		878C32E27E2CDD339DC67A14 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		879BA2208D5D008359B626B6 /* ScreenContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenContext.swift; sourceTree = "<group>"; };
@@ -133,10 +137,13 @@
 				01A55CA00A7523F79645732F /* AuroraBorder.swift */,
 				D61B09C29D4E3CC116F39E57 /* DashMascot.swift */,
 				84CC27FCB653FD9E61C4A36D /* Info.plist */,
+				84B66F9D0BDC56537176C3EC /* ivi-Bridging-Header.h */,
 				E2898CC655627864A0A8CDB8 /* ivi.entitlements */,
 				1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */,
 				08A36697CB43483BFF79C013 /* NotchState.swift */,
 				D144AC48C4CBCC8C6787986A /* NotchViews.swift */,
+				1551D869329AEFE4A98E9866 /* ObjCException.h */,
+				05BA7E79EB771493363714C9 /* ObjCException.m */,
 				879BA2208D5D008359B626B6 /* ScreenContext.swift */,
 				3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */,
 				878C32E27E2CDD339DC67A14 /* SettingsView.swift */,
@@ -234,6 +241,7 @@
 				BEC8993B542E45535513E17A /* NotchState.swift in Sources */,
 				4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */,
 				424B064F37F97195790D4B02 /* NotchViews.swift in Sources */,
+				66FA09638C7FE49A8E315F66 /* ObjCException.m in Sources */,
 				64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */,
 				E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */,
 				39149A0863AB31512E7F8C6E /* SettingsView.swift in Sources */,
@@ -251,6 +259,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_ENTITLEMENTS = "ivi-app/ivi.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -268,6 +277,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.cortex.ivi;
 				PRODUCT_NAME = ivi;
 				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ivi-app/ivi-Bridging-Header.h";
 				SWIFT_VERSION = 5.9;
 			};
 			name = Debug;
@@ -276,6 +286,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_ENTITLEMENTS = "ivi-app/ivi.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -293,6 +304,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.cortex.ivi;
 				PRODUCT_NAME = ivi;
 				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ivi-app/ivi-Bridging-Header.h";
 				SWIFT_VERSION = 5.9;
 			};
 			name = Release;

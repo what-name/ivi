@@ -121,7 +121,7 @@ extension DynamicNotch {
 
                     guard self.state == .hidden else { return }
 
-                    try? await Task.sleep(for: .seconds(0.25))
+                    try? await Task.sleep(for: .seconds(0.18))
                 }
 
                 withAnimation(style.conversionAnimation) {
@@ -130,7 +130,7 @@ extension DynamicNotch {
             }
         }
 
-        try? await Task.sleep(for: .seconds(0.35))
+        try? await Task.sleep(for: .seconds(0.25))
     }
 
     func compact(on screen: NSScreen = NSScreen.screens[0]) async {
@@ -166,7 +166,7 @@ extension DynamicNotch {
                         self.state = .hidden
                     }
 
-                    try? await Task.sleep(for: .seconds(0.25))
+                    try? await Task.sleep(for: .seconds(0.18))
 
                     guard self.state == .hidden else { return }
                 }
@@ -177,7 +177,7 @@ extension DynamicNotch {
             }
         }
 
-        try? await Task.sleep(for: .seconds(0.35))
+        try? await Task.sleep(for: .seconds(0.25))
     }
 
     func hide() async {
@@ -209,10 +209,10 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
         closePanelTask = Task {
-            try? await Task.sleep(for: .seconds(0.20)) // Wait for most of 0.25s close animation
+            try? await Task.sleep(for: .seconds(0.14)) // Wait for most of 0.18s close animation
 
             // Brief fade to hide closing alignment glitch
-            await fadeOutWindow(duration: 0.05)
+            await fadeOutWindow(duration: 0.04)
 
             guard Task.isCancelled != true else { return }
             deinitializeWindow()
