@@ -297,7 +297,10 @@ final class VoiceManager: ObservableObject {
         do {
             let result = try await asr.transcribe(audioToTranscribe, source: .microphone)
             let elapsed = (CFAbsoluteTimeGetCurrent() - startTime) * 1000
-            isTranscribing = false
+            // NOTE: isTranscribing intentionally left true here — App.swift
+            // clears it *after* submit() fires so currentMode stays continuous
+            // (.thinking) through the handoff. If called from a path that
+            // doesn't set isTranscribing, the caller owns the lifecycle.
 
             var text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             log.info("Transcribed in \(Int(elapsed))ms: \(text.prefix(80))")

@@ -526,6 +526,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Past the commit threshold — we're actually recording. Transcribe.
             isVoiceRecording = false
             NotchState.shared.isRecording = false
+            // Flip isTranscribing synchronously with isRecording so the pill's
+            // currentMode goes straight from .recording to .thinking with no
+            // .idle gap. Cleared after submit() fires (or returns nil) so the
+            // next @Published change is isStreaming=true, keeping currentMode
+            // continuous as .thinking through the whole release→answer window.
+            VoiceManager.shared.isTranscribing = true
             let elapsed = downTime.map { Date().timeIntervalSince($0) } ?? 0
             logger.info("Released after \(Int(elapsed * 1000))ms — stopping recording, transcribing")
             Task { @MainActor in
@@ -533,6 +539,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     NotchState.shared.inputText = text
                     NotchState.shared.submit()
                 }
+                VoiceManager.shared.isTranscribing = false
             }
         } else {
             // Tap — mic was never started, just toggle the notch.
