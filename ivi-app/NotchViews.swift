@@ -213,10 +213,14 @@ private struct InputCard: View {
         if recording {
             HStack {
                 Spacer(minLength: 0)
-                DashMascot(mode: .voice(
-                    amp: Double(voice.audioLevel),
-                    peak: Double(voice.audioPeak)
-                ))
+                DashMascot(
+                    behavior: .aliveListening,
+                    voice: VoiceOverlay(
+                        amp: Double(voice.audioLevel),
+                        peak: Double(voice.audioPeak),
+                        color: ARC.red
+                    )
+                )
                 .frame(height: 18)
                 Spacer(minLength: 0)
             }
