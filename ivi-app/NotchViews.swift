@@ -114,6 +114,15 @@ struct NotchExpandedView: View {
 
 // MARK: - Input Card
 
+/// Which content the pill is showing right now. Derived from NotchState, not
+/// stored. Drives cross-fade transitions between input field, thinking eyes,
+/// and voice-recording eyes.
+private enum PillContentMode: Equatable {
+    case idle       // text field, "Ask anything…"
+    case thinking   // mascot in alive thought-arc, no voice overlay
+    case recording  // mascot in aliveListening + amp-reactive voice overlay
+}
+
 private struct InputCard: View {
     @Binding var text: String
     @FocusState.Binding var isFocused: Bool
@@ -126,13 +135,31 @@ private struct InputCard: View {
     /// so it only flips true once the press has committed to "this is a hold".
     @ObservedObject private var state = NotchState.shared
 
-    /// Tracks the previous recording state so we can cross-fade on flip.
+    /// Tracks the previous pill content mode so we can cross-fade on flip.
     /// Screensaver-level panels don't respect `withAnimation`, so the morph
     /// is driven by a TimelineView reading elapsed-since-flip.
-    @State private var previousRecording: Bool = false
+    @State private var previousMode: PillContentMode = .idle
     @State private var transitionStart: Date = .distantPast
+    /// Mirror of `text` kept in sync on every keystroke. Used to render the
+    /// outgoing `.idle` pill during a cross-fade — submit() clears `inputText`
+    /// synchronously with flipping `isStreaming`, so by the time the fade
+    /// starts the live binding is already empty and would flash the
+    /// placeholder. Snapshotting here preserves the user's typed text through
+    /// the 220ms fade-out.
+    @State private var frozenOutgoingText: String = ""
 
     private let transitionDuration: Double = 0.22
+
+    /// Thinking = turn submitted, no answer text yet. Flips to .idle as soon
+    /// as the first streaming token arrives. `voice.isTranscribing` covers
+    /// the gap between hotkey release and submit() firing — without it the
+    /// pill would briefly flash .idle for the ~300-500ms transcription window.
+    private var currentMode: PillContentMode {
+        if state.isRecording { return .recording }
+        if voice.isTranscribing { return .thinking }
+        if state.isStreaming && state.streamingText.isEmpty { return .thinking }
+        return .idle
+    }
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -140,31 +167,46 @@ private struct InputCard: View {
             let progress = min(1.0, elapsed / transitionDuration)
             // easeOutCubic — snappier than linear, softer than spring
             let eased = 1 - pow(1 - progress, 3)
-            let inFlight = progress < 1.0 && previousRecording != state.isRecording
+            let mode = currentMode
+            let inFlight = progress < 1.0 && previousMode != mode
 
             ZStack {
                 if inFlight {
-                    pill(recording: previousRecording)
+                    pill(mode: previousMode, frozenText: frozenOutgoingText)
                         .opacity(1 - eased)
                         .scaleEffect(1 - 0.03 * eased)
                 }
-                pill(recording: state.isRecording)
+                pill(mode: mode)
                     .opacity(inFlight ? eased : 1.0)
                     .scaleEffect(inFlight ? (0.97 + 0.03 * eased) : 1.0)
             }
         }
-        .onChange(of: state.isRecording) { oldValue, _ in
-            previousRecording = oldValue
+        .onChange(of: text) { _, newValue in
+            // Mirror non-empty values only. submit() clears inputText
+            // synchronously with flipping isStreaming; if we mirrored that
+            // empty value, the outgoing .idle pill would flash the
+            // placeholder during the cross-fade.
+            if !newValue.isEmpty {
+                frozenOutgoingText = newValue
+            }
+        }
+        .onChange(of: currentMode) { oldValue, _ in
+            previousMode = oldValue
             transitionStart = Date()
         }
     }
 
-    /// The full pill rendered for one specific state. Both states share the
-    /// same fill + corner radius so the background reads as stable; only the
+    /// The full pill rendered for one specific mode. All modes share the same
+    /// fill + corner radius so the background reads as stable; only the
     /// content and border cross-fade.
+    ///
+    /// `frozenText` is used when rendering the *outgoing* `.idle` pill during
+    /// a cross-fade — it shows the user's typed text instead of the live
+    /// (now-cleared) binding. `nil` for the incoming pill, which uses the
+    /// live TextField binding.
     @ViewBuilder
-    private func pill(recording: Bool) -> some View {
-        pillContent(recording: recording)
+    private func pill(mode: PillContentMode, frozenText: String? = nil) -> some View {
+        pillContent(mode: mode, frozenText: frozenText)
             .frame(maxWidth: .infinity, minHeight: 22)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -172,12 +214,12 @@ private struct InputCard: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
                         .fill(cardFill)
-                    if recording {
+                    if mode == .recording {
                         innerRedWash
                     }
                 }
             )
-            .overlay(pillBorder(recording: recording))
+            .overlay(pillBorder(mode: mode))
             .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
     }
 
@@ -209,8 +251,9 @@ private struct InputCard: View {
     }
 
     @ViewBuilder
-    private func pillContent(recording: Bool) -> some View {
-        if recording {
+    private func pillContent(mode: PillContentMode, frozenText: String? = nil) -> some View {
+        switch mode {
+        case .recording:
             HStack {
                 Spacer(minLength: 0)
                 DashMascot(
@@ -224,21 +267,41 @@ private struct InputCard: View {
                 .frame(height: 18)
                 Spacer(minLength: 0)
             }
-        } else {
-            HStack(spacing: 10) {
-                TextField("Ask anything…", text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundColor(ARC.cream)
-                    .focused($isFocused)
-                    .onSubmit(onSubmit)
+        case .thinking:
+            HStack {
+                Spacer(minLength: 0)
+                DashMascot(behavior: .alive)
+                    .frame(height: 18)
+                Spacer(minLength: 0)
+            }
+        case .idle:
+            if let frozen = frozenText {
+                // Outgoing pill during cross-fade — show the typed text as a
+                // static Text view so submit() clearing inputText doesn't
+                // flash the placeholder.
+                HStack(spacing: 10) {
+                    Text(frozen.isEmpty ? "Ask anything…" : frozen)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundColor(frozen.isEmpty ? ARC.cream.opacity(0.5) : ARC.cream)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .allowsHitTesting(false)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    TextField("Ask anything…", text: $text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundColor(ARC.cream)
+                        .focused($isFocused)
+                        .onSubmit(onSubmit)
+                }
             }
         }
     }
 
     @ViewBuilder
-    private func pillBorder(recording: Bool) -> some View {
-        if recording {
+    private func pillBorder(mode: PillContentMode) -> some View {
+        if mode == .recording {
             recordingBorder
         } else {
             auroraBorderView
