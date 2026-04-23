@@ -189,6 +189,23 @@ private struct InputCard: View {
             let inFlight = progress < 1.0 && previousMode != mode
             let blend: Double = inFlight ? eased : 1.0
 
+            // Style-group strengths. Each is 0...1, interpolated across
+            // transitions so border + glow morph together.
+            //
+            // Border groups:
+            //   auroraBorder: .idle + .thinking (ambient presence, always on for either)
+            //   toolBorder:   .tool
+            //   recBorder:    .recording
+            //
+            // Glow groups (separate — idle has no inner glow, only border):
+            //   auroraGlow: .thinking only (she's reasoning → color spills inward)
+            //   toolGlow:   .tool
+            //   recGlow:    .recording
+            let auroraBorderStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .idle || $0 == .thinking }
+            let auroraGlowStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .thinking }
+            let toolStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .tool }
+            let recStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .recording }
+
             pillContent(blend: blend, mode: mode)
                 .frame(maxWidth: .infinity, minHeight: 22)
                 .padding(.horizontal, 14)
@@ -197,13 +214,33 @@ private struct InputCard: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
                             .fill(cardFill)
-                        let washStrength = recordingStrength(mode: mode, previous: previousMode, blend: blend)
-                        if washStrength > 0.001 {
-                            innerRedWash(strength: washStrength)
+                        // Inner glow layers — idle has none (auroraGlowStrength
+                        // only activates for .thinking). Tool and recording
+                        // glows live on their own groups.
+                        if auroraGlowStrength > 0.001 {
+                            innerAuroraGlow().opacity(auroraGlowStrength)
+                        }
+                        if toolStrength > 0.001 {
+                            innerToolGlow(color: ARC.cyan).opacity(toolStrength)
+                        }
+                        if recStrength > 0.001 {
+                            innerRedWash(strength: recStrength)
                         }
                     }
                 )
-                .overlay(pillBorderOverlay(mode: mode, previous: previousMode, blend: blend))
+                .overlay(
+                    ZStack {
+                        if auroraBorderStrength > 0.001 {
+                            auroraBorderView.opacity(auroraBorderStrength)
+                        }
+                        if toolStrength > 0.001 {
+                            toolBorder(color: ARC.cyan).opacity(toolStrength)
+                        }
+                        if recStrength > 0.001 {
+                            recordingBorder.opacity(recStrength)
+                        }
+                    }
+                )
                 .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
         }
         .onAppear {
@@ -254,13 +291,71 @@ private struct InputCard: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + toolModeDebounce, execute: work)
     }
 
-    /// How "recording-ish" the current render is, 0...1.
-    /// 1 if we're settled in .recording, 0 if neither side is recording,
-    /// blending in/out if a transition involves .recording.
-    private func recordingStrength(mode: PillContentMode, previous: PillContentMode, blend: Double) -> Double {
-        let curr = (mode == .recording) ? 1.0 : 0.0
-        let prev = (previous == .recording) ? 1.0 : 0.0
+    /// Generic strength computation: 1.0 if the current mode matches the
+    /// predicate, 0.0 if it doesn't, lerping between the previous and current
+    /// membership across a transition. Used to drive the aurora/tool/recording
+    /// layer opacities so style groups crossfade smoothly.
+    private func groupStrength(mode: PillContentMode, previous: PillContentMode, blend: Double, is pred: (PillContentMode) -> Bool) -> Double {
+        let curr = pred(mode) ? 1.0 : 0.0
+        let prev = pred(previous) ? 1.0 : 0.0
         return prev + (curr - prev) * blend
+    }
+
+    /// Aurora inner glow — the same palette as the aurora border radiating
+    /// inward. Rotates in sync with the border (6s cycle), softly blurred so
+    /// it reads as ambient glow rather than a sharp wedge. Slow breath (2.4s)
+    /// keeps it alive without being distracting. Plus-lighter blend so it
+    /// builds on cardFill instead of overwriting it.
+    private func innerAuroraGlow() -> some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let phase = (t.truncatingRemainder(dividingBy: 6.0)) / 6.0
+            let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 2.4)
+            let intensity = 0.14 + breath * 0.10
+
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .fill(
+                    AngularGradient(
+                        gradient: Gradient(colors: [
+                            ARC.cyan.opacity(intensity),
+                            ARC.blue.opacity(intensity),
+                            ARC.orange.opacity(intensity),
+                            ARC.yellow.opacity(intensity),
+                            ARC.red.opacity(intensity),
+                            ARC.cyan.opacity(intensity),
+                        ]),
+                        center: .center,
+                        angle: .degrees(phase * 360)
+                    )
+                )
+                .blur(radius: 10)
+                .blendMode(.plusLighter)
+        }
+    }
+
+    /// Single-color inner glow — radial gradient for .tool (cyan). Breathes
+    /// slightly faster than aurora (1.8s) to feel more "active."
+    private func innerToolGlow(color: Color) -> some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 1.8)
+            let intensity = 0.10 + breath * 0.14
+
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            color.opacity(intensity),
+                            color.opacity(intensity * 0.45),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 260
+                    )
+                )
+                .blendMode(.plusLighter)
+        }
     }
 
     /// Soft radial red wash inside the pill — breathes even in silence,
@@ -372,26 +467,29 @@ private struct InputCard: View {
         }
     }
 
-    /// Border overlay: lerp color and halo intensity between previous and
-    /// current mode's stroke styling so the border smoothly morphs across
-    /// transitions instead of cross-fading two overlapping strokes.
-    @ViewBuilder
-    private func pillBorderOverlay(mode: PillContentMode, previous: PillContentMode, blend: Double) -> some View {
-        // For now: .recording uses recording border, everything else uses
-        // aurora. Cross-fade by rendering both with opposite alphas during
-        // a transition involving recording; otherwise just the aurora.
-        let currRec = (mode == .recording) ? 1.0 : 0.0
-        let prevRec = (previous == .recording) ? 1.0 : 0.0
-        let recStrength = prevRec + (currRec - prevRec) * blend
-        let auroraStrength = 1.0 - recStrength
+    /// Single-color stroke for .tool — cyan breath-modulated halo, no amp.
+    /// Lives in the same visual family as `recordingBorder` but stable
+    /// (no mic input driving it). Stroke width locked; intensity lives in
+    /// the shadow halos.
+    private func toolBorder(color: Color) -> some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 1.8)
+            let energy = 0.35 + breath * 0.35
 
-        ZStack {
-            if auroraStrength > 0.001 {
-                auroraBorderView.opacity(auroraStrength)
-            }
-            if recStrength > 0.001 {
-                recordingBorder.opacity(recStrength)
-            }
+            RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                .strokeBorder(
+                    color.opacity(0.55 + breath * 0.30),
+                    lineWidth: 1.5
+                )
+                .shadow(
+                    color: color.opacity(0.30 + energy * 0.30),
+                    radius: 5 + CGFloat(breath) * 8
+                )
+                .shadow(
+                    color: color.opacity(0.18 + energy * 0.22),
+                    radius: 14 + CGFloat(breath) * 10
+                )
         }
     }
 
