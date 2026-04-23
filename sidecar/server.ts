@@ -692,9 +692,12 @@ async function processMessage(
               emit({ type: "text", content: "\n\n" });
             }
 
-            // Thinking block start
+            // Thinking block start — no activity event. The pill's .thinking
+            // mode is inferred from `isStreaming && activeTool == nil`, and
+            // the ThinkingTicker falls back to "thinking…" when activeTool
+            // is nil. Emitting activity here would pollute activeTool and
+            // mis-classify pure model reasoning as a tool call.
             if (lastBlockType === "thinking") {
-              emit({ type: "activity", summary: "Thinking..." });
               console.log(`[ivi] Thinking...`);
             }
 

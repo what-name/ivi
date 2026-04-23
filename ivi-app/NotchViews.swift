@@ -119,7 +119,8 @@ struct NotchExpandedView: View {
 /// and voice-recording eyes.
 private enum PillContentMode: Equatable {
     case idle       // text field, "Ask anything…"
-    case thinking   // mascot in alive thought-arc, no voice overlay
+    case thinking   // mascot in alive thought-arc, cyan tint
+    case tool       // mascot in aliveBusy, amber tint — active tool call mid-turn
     case recording  // mascot in aliveListening + amp-reactive voice overlay
 }
 
@@ -140,25 +141,42 @@ private struct InputCard: View {
     /// is driven by a TimelineView reading elapsed-since-flip.
     @State private var previousMode: PillContentMode = .idle
     @State private var transitionStart: Date = .distantPast
-    /// Mirror of `text` kept in sync on every keystroke. Used to render the
-    /// outgoing `.idle` pill during a cross-fade — submit() clears `inputText`
-    /// synchronously with flipping `isStreaming`, so by the time the fade
-    /// starts the live binding is already empty and would flash the
-    /// placeholder. Snapshotting here preserves the user's typed text through
-    /// the 220ms fade-out.
-    @State private var frozenOutgoingText: String = ""
 
-    private let transitionDuration: Double = 0.22
+    /// What the pill is *actually displaying*. Derived from `currentMode`
+    /// through a debounce: idle↔anything and recording↔anything commit
+    /// immediately, but mid-turn thinking↔tool oscillations (the common case
+    /// where `activeTool` briefly nil's between consecutive tool calls) have
+    /// to be stable for `toolModeDebounce` before they flip. Kills the
+    /// amber→cyan→amber "whammy" flash between tool calls.
+    @State private var displayedMode: PillContentMode = .idle
+    @State private var pendingModeWork: DispatchWorkItem?
 
-    /// Thinking = turn submitted, no answer text yet. Flips to .idle as soon
-    /// as the first streaming token arrives. `voice.isTranscribing` covers
-    /// the gap between hotkey release and submit() firing — without it the
-    /// pill would briefly flash .idle for the ~300-500ms transcription window.
+    /// Cross-fade length. Transitions are *event*-driven (state flips whenever
+    /// ivi's state actually changes — a tool call finishing, thinking starting,
+    /// release-to-transcribe, etc.). This is only the morph duration *once* a
+    /// flip happens, not any assumption about how long states last.
+    /// Slower than you'd guess (0.45s) so color family shifts feel liquid —
+    /// any flash that slips past the debounce has almost no visible travel.
+    private let transitionDuration: Double = 0.45
+
+    /// Minimum dwell time for mid-turn thinking↔tool flips before they show.
+    /// NotchState nil's `activeTool` on every text token, so multi-tool turns
+    /// produce brief .thinking windows between tools — we hide those.
+    private let toolModeDebounce: Double = 0.20
+
+    /// The pill is never .idle while a turn is in flight. During `isStreaming`:
+    /// .tool if a tool is active, else .thinking. This covers the full
+    /// turn — text-streaming, silent-thinking, tool calls — so the pill
+    /// keeps visibly working even when ivi outputs some text then kicks off
+    /// a tool (previously the pill went dead-idle between those).
+    /// `voice.isTranscribing` covers the gap between hotkey release and
+    /// submit() firing so the pill doesn't flash .idle during transcription.
     private var currentMode: PillContentMode {
         if state.isRecording { return .recording }
         if voice.isTranscribing { return .thinking }
-        if state.isStreaming && state.streamingText.isEmpty { return .thinking }
-        return .idle
+        guard state.isStreaming else { return .idle }
+        if state.activeTool != nil { return .tool }
+        return .thinking
     }
 
     var body: some View {
@@ -166,72 +184,95 @@ private struct InputCard: View {
             let elapsed = timeline.date.timeIntervalSince(transitionStart)
             let progress = min(1.0, elapsed / transitionDuration)
             // easeOutCubic — snappier than linear, softer than spring
-            let eased = 1 - pow(1 - progress, 3)
-            let mode = currentMode
+            let eased: Double = 1 - pow(1 - progress, 3)
+            let mode = displayedMode
             let inFlight = progress < 1.0 && previousMode != mode
+            let blend: Double = inFlight ? eased : 1.0
 
-            ZStack {
-                if inFlight {
-                    pill(mode: previousMode, frozenText: frozenOutgoingText)
-                        .opacity(1 - eased)
-                        .scaleEffect(1 - 0.03 * eased)
-                }
-                pill(mode: mode)
-                    .opacity(inFlight ? eased : 1.0)
-                    .scaleEffect(inFlight ? (0.97 + 0.03 * eased) : 1.0)
-            }
+            pillContent(blend: blend, mode: mode)
+                .frame(maxWidth: .infinity, minHeight: 22)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
+                            .fill(cardFill)
+                        let washStrength = recordingStrength(mode: mode, previous: previousMode, blend: blend)
+                        if washStrength > 0.001 {
+                            innerRedWash(strength: washStrength)
+                        }
+                    }
+                )
+                .overlay(pillBorderOverlay(mode: mode, previous: previousMode, blend: blend))
+                .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
         }
-        .onChange(of: text) { _, newValue in
-            // Mirror non-empty values only. submit() clears inputText
-            // synchronously with flipping isStreaming; if we mirrored that
-            // empty value, the outgoing .idle pill would flash the
-            // placeholder during the cross-fade.
-            if !newValue.isEmpty {
-                frozenOutgoingText = newValue
-            }
+        .onAppear {
+            // Sync displayedMode on first render so we don't transition from
+            // a stale .idle on app boot.
+            displayedMode = currentMode
         }
-        .onChange(of: currentMode) { oldValue, _ in
+        .onChange(of: currentMode) { _, newMode in
+            handleCurrentModeChange(newMode: newMode)
+        }
+        .onChange(of: displayedMode) { oldValue, _ in
             previousMode = oldValue
             transitionStart = Date()
         }
     }
 
-    /// The full pill rendered for one specific mode. All modes share the same
-    /// fill + corner radius so the background reads as stable; only the
-    /// content and border cross-fade.
-    ///
-    /// `frozenText` is used when rendering the *outgoing* `.idle` pill during
-    /// a cross-fade — it shows the user's typed text instead of the live
-    /// (now-cleared) binding. `nil` for the incoming pill, which uses the
-    /// live TextField binding.
-    @ViewBuilder
-    private func pill(mode: PillContentMode, frozenText: String? = nil) -> some View {
-        pillContent(mode: mode, frozenText: frozenText)
-            .frame(maxWidth: .infinity, minHeight: 22)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
-                        .fill(cardFill)
-                    if mode == .recording {
-                        innerRedWash
-                    }
-                }
-            )
-            .overlay(pillBorder(mode: mode))
-            .shadow(color: Color.black.opacity(0.5), radius: 12, x: 0, y: 2)
+    /// Commit `newMode` to `displayedMode`, either immediately (for structural
+    /// transitions) or after `toolModeDebounce` (for mid-turn thinking↔tool
+    /// oscillations). If `newMode` comes back to the already-displayed value
+    /// before the debounce fires, the scheduled work is cancelled and no
+    /// visual transition ever happens.
+    private func handleCurrentModeChange(newMode: PillContentMode) {
+        pendingModeWork?.cancel()
+        pendingModeWork = nil
+
+        // No-op if we're already showing this mode (e.g. rapid flip back).
+        if newMode == displayedMode { return }
+
+        // Structural transitions commit immediately — idle boundaries + any
+        // flip to/from recording are user-intended and should feel instant.
+        let isStructural = displayedMode == .idle
+            || displayedMode == .recording
+            || newMode == .idle
+            || newMode == .recording
+
+        if isStructural {
+            displayedMode = newMode
+            return
+        }
+
+        // Mid-turn thinking↔tool: debounce.
+        let work = DispatchWorkItem {
+            // Re-check at fire time — the state may have moved again since
+            // we were scheduled. Always commit the current truth.
+            displayedMode = currentMode
+        }
+        pendingModeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + toolModeDebounce, execute: work)
+    }
+
+    /// How "recording-ish" the current render is, 0...1.
+    /// 1 if we're settled in .recording, 0 if neither side is recording,
+    /// blending in/out if a transition involves .recording.
+    private func recordingStrength(mode: PillContentMode, previous: PillContentMode, blend: Double) -> Double {
+        let curr = (mode == .recording) ? 1.0 : 0.0
+        let prev = (previous == .recording) ? 1.0 : 0.0
+        return prev + (curr - prev) * blend
     }
 
     /// Soft radial red wash inside the pill — breathes even in silence,
-    /// intensifies with amplitude + peak so loud moments feel hot.
-    private var innerRedWash: some View {
+    /// intensifies with amplitude + peak so loud moments feel hot. `strength`
+    /// gates the whole wash so we can fade it in/out during a transition.
+    private func innerRedWash(strength: Double) -> some View {
         TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let breath = 0.5 + 0.5 * sin(t * 2 * .pi / 1.2)  // ~0.83Hz
             let amp = Double(voice.audioLevel)
             let peak = Double(voice.audioPeak)
-            let wash = 0.05 + amp * 0.40 + peak * 0.15 + breath * 0.05
+            let wash = (0.05 + amp * 0.40 + peak * 0.15 + breath * 0.05) * strength
 
             RoundedRectangle(cornerRadius: NotchExpandedView.innerCornerRadius)
                 .fill(
@@ -250,61 +291,107 @@ private struct InputCard: View {
         }
     }
 
-    @ViewBuilder
-    private func pillContent(mode: PillContentMode, frozenText: String? = nil) -> some View {
+    /// Maps a PillContentMode to the mascot's behavior+tint+voice inputs.
+    /// Centralizes per-state styling so transitions interpolate cleanly
+    /// between two (behavior, tint, voice) triples.
+    private func mascotInputs(for mode: PillContentMode) -> (EyeBehavior, Color, VoiceOverlay?) {
         switch mode {
+        case .idle:
+            return (.idle, ARC.cream, nil)
+        case .thinking:
+            // Cream — calm "she's outputting / settled" color. Most visible
+            // during the answering phase (text streaming, no tool active).
+            return (.alive, ARC.cream, nil)
+        case .tool:
+            // Cyan — dominant mid-turn color since tool use is most turns.
+            return (.aliveBusy, ARC.cyan, nil)
         case .recording:
+            let v = VoiceOverlay(
+                amp: Double(voice.audioLevel),
+                peak: Double(voice.audioPeak),
+                color: ARC.red
+            )
+            return (.aliveListening, ARC.cream, v)
+        }
+    }
+
+    /// Visibility of the mascot (0...1): visible in any non-idle state,
+    /// interpolates during a transition that involves .idle.
+    private func mascotStrength(mode: PillContentMode, previous: PillContentMode, blend: Double) -> Double {
+        let curr = (mode == .idle) ? 0.0 : 1.0
+        let prev = (previous == .idle) ? 0.0 : 1.0
+        return prev + (curr - prev) * blend
+    }
+
+    /// The pill's content. The mascot is a single persistent view — it
+    /// *always* exists in the hierarchy once non-idle (or when transitioning
+    /// in/out of idle) so its SwiftUI identity is stable across state flips.
+    /// The TextField fades opposite to the mascot: 1 when .idle, 0 otherwise.
+    @ViewBuilder
+    private func pillContent(blend: Double, mode: PillContentMode) -> some View {
+        let mascotAlpha = mascotStrength(mode: mode, previous: previousMode, blend: blend)
+        let textAlpha = 1.0 - mascotAlpha
+
+        let (currBehavior, currTint, currVoice) = mascotInputs(for: mode)
+        let (prevBehavior, prevTint, prevVoice) = mascotInputs(for: previousMode)
+
+        ZStack {
+            // Text field — always rendered, opacity fades with mode.
+            // allowsHitTesting gated on alpha so the field only takes keys
+            // when actually visible (prevents typing while thinking).
+            HStack(spacing: 10) {
+                TextField("Ask anything…", text: $text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundColor(ARC.cream)
+                    .focused($isFocused)
+                    .onSubmit(onSubmit)
+            }
+            .opacity(textAlpha)
+            .allowsHitTesting(textAlpha > 0.5)
+
+            // Mascot — single persistent view. `previous*` props only matter
+            // during a transition; when settled, blend is 1.0 so they're
+            // ignored. Opacity fades in/out on .idle <-> non-idle flips.
             HStack {
                 Spacer(minLength: 0)
                 DashMascot(
-                    behavior: .aliveListening,
-                    voice: VoiceOverlay(
-                        amp: Double(voice.audioLevel),
-                        peak: Double(voice.audioPeak),
-                        color: ARC.red
-                    )
+                    behavior: currBehavior,
+                    previousBehavior: blend < 1.0 ? prevBehavior : nil,
+                    tintColor: currTint,
+                    previousTint: blend < 1.0 ? prevTint : nil,
+                    voice: currVoice,
+                    previousVoice: blend < 1.0 ? prevVoice : nil,
+                    transitionProgress: blend
                 )
                 .frame(height: 18)
                 Spacer(minLength: 0)
             }
-        case .thinking:
-            HStack {
-                Spacer(minLength: 0)
-                DashMascot(behavior: .alive)
-                    .frame(height: 18)
-                Spacer(minLength: 0)
-            }
-        case .idle:
-            if let frozen = frozenText {
-                // Outgoing pill during cross-fade — show the typed text as a
-                // static Text view so submit() clearing inputText doesn't
-                // flash the placeholder.
-                HStack(spacing: 10) {
-                    Text(frozen.isEmpty ? "Ask anything…" : frozen)
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundColor(frozen.isEmpty ? ARC.cream.opacity(0.5) : ARC.cream)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .allowsHitTesting(false)
-                }
-            } else {
-                HStack(spacing: 10) {
-                    TextField("Ask anything…", text: $text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundColor(ARC.cream)
-                        .focused($isFocused)
-                        .onSubmit(onSubmit)
-                }
-            }
+            .opacity(mascotAlpha)
+            .allowsHitTesting(false)
         }
     }
 
+    /// Border overlay: lerp color and halo intensity between previous and
+    /// current mode's stroke styling so the border smoothly morphs across
+    /// transitions instead of cross-fading two overlapping strokes.
     @ViewBuilder
-    private func pillBorder(mode: PillContentMode) -> some View {
-        if mode == .recording {
-            recordingBorder
-        } else {
-            auroraBorderView
+    private func pillBorderOverlay(mode: PillContentMode, previous: PillContentMode, blend: Double) -> some View {
+        // For now: .recording uses recording border, everything else uses
+        // aurora. Cross-fade by rendering both with opposite alphas during
+        // a transition involving recording; otherwise just the aurora.
+        let currRec = (mode == .recording) ? 1.0 : 0.0
+        let prevRec = (previous == .recording) ? 1.0 : 0.0
+        let recStrength = prevRec + (currRec - prevRec) * blend
+        let auroraStrength = 1.0 - recStrength
+
+        ZStack {
+            if auroraStrength > 0.001 {
+                auroraBorderView.opacity(auroraStrength)
+            }
+            if recStrength > 0.001 {
+                recordingBorder.opacity(recStrength)
+            }
         }
     }
 
