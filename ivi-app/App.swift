@@ -21,6 +21,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var eventTap: CFMachPort?
     private var sidecarProcess: Process?
+    private var ttsProcess: Process?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -48,12 +49,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         requestAccessibilityIfNeeded()
         setupEventTap()
 
-        // Launch sidecar
+        // Launch sidecars
         launchSidecar()
+        launchTTSSidecar()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         killSidecar()
+        killTTSSidecar()
     }
 
     // MARK: - Menu Bar Icon
@@ -224,6 +227,101 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             proc.terminationHandler = nil // Don't auto-restart on quit
             proc.terminate()
             logger.info("Sidecar terminated")
+        }
+    }
+
+    // MARK: - TTS Sidecar Management
+
+    private func launchTTSSidecar() {
+        // Kill anything holding port 52946
+        killProcessOnPort(52946)
+
+        guard let sidecarDir = findSidecarDir() else { return }
+
+        let venvPython = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Desktop/Files/AI/ivi/audio-test/.venv-tts-bench/bin/python3").path
+        let scriptPath = sidecarDir.appendingPathComponent("tts-sidecar.py").path
+
+        guard FileManager.default.fileExists(atPath: venvPython) else {
+            logger.warning("TTS venv not found at \(venvPython) — TTS disabled")
+            return
+        }
+
+        logger.info("Launching TTS sidecar: \(venvPython) \(scriptPath)")
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: venvPython)
+        process.arguments = [scriptPath]
+        process.currentDirectoryURL = sidecarDir
+
+        let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let logFile = logDir.appendingPathComponent("tts-sidecar.log")
+        if !FileManager.default.fileExists(atPath: logFile.path) {
+            FileManager.default.createFile(atPath: logFile.path, contents: nil)
+        }
+        let handle = try? FileHandle(forWritingTo: logFile)
+        handle?.seekToEndOfFile()
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+
+        pipe.fileHandleForReading.readabilityHandler = { fh in
+            let data = fh.availableData
+            if !data.isEmpty {
+                handle?.write(data)
+                if let text = String(data: data, encoding: .utf8) {
+                    for line in text.split(separator: "\n") {
+                        logger.info("tts: \(line)")
+                    }
+                }
+            }
+        }
+
+        process.terminationHandler = { [weak self] proc in
+            logger.warning("TTS sidecar exited with code \(proc.terminationStatus)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                self?.launchTTSSidecar()
+            }
+        }
+
+        do {
+            try process.run()
+            ttsProcess = process
+            logger.info("TTS sidecar PID: \(process.processIdentifier)")
+        } catch {
+            logger.error("Failed to launch TTS sidecar: \(error)")
+        }
+    }
+
+    private func killTTSSidecar() {
+        if let proc = ttsProcess, proc.isRunning {
+            proc.terminationHandler = nil
+            proc.terminate()
+            logger.info("TTS sidecar terminated")
+        }
+    }
+
+    private func killProcessOnPort(_ port: UInt16) {
+        let pipe = Pipe()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        proc.arguments = ["-ti", ":\(port)"]
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        try? proc.run()
+        proc.waitUntilExit()
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
+            for pidStr in output.split(separator: "\n") {
+                if let pid = Int32(pidStr), pid != ProcessInfo.processInfo.processIdentifier {
+                    logger.info("Killing existing process on port \(port): PID \(pid)")
+                    kill(pid, SIGTERM)
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
         }
     }
 
@@ -504,6 +602,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.isVoiceRecording = true
             // Interrupt any in-flight response — voice replaces it.
             SidecarService.shared.interrupt()
+            TTSService.shared.cancel()
             NotchState.shared.clearStreaming()
             VoiceManager.shared.startRecording()
             NotchState.shared.isRecording = true
@@ -536,6 +635,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             logger.info("Released after \(Int(elapsed * 1000))ms — stopping recording, transcribing")
             Task { @MainActor in
                 if let text = await VoiceManager.shared.stopAndTranscribe() {
+                    logger.info("Voice transcribed — setting lastInputWasVoice=true")
+                    NotchState.shared.lastInputWasVoice = true
                     NotchState.shared.inputText = text
                     NotchState.shared.submit()
                 }

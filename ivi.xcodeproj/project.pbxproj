@@ -21,7 +21,9 @@
 		4891F165A0CE6B903CA54DBC /* NotchPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E404342CB16B438491CB798 /* NotchPanel.swift */; };
 		4CE0FD9DCA25AA6E8C5539D4 /* DashMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D61B09C29D4E3CC116F39E57 /* DashMascot.swift */; };
 		4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */; };
+		59103001256AAAB83D62A57E /* TTSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 433342E41FCEE371913C70E6 /* TTSService.swift */; };
 		5BFAD156EFF45BCB81755810 /* AuroraBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A55CA00A7523F79645732F /* AuroraBorder.swift */; };
+		6268133B0D30342C83C8D431 /* TTSPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF4396C3036BE87D92A25EEA /* TTSPlayer.swift */; };
 		64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 879BA2208D5D008359B626B6 /* ScreenContext.swift */; };
 		66FA09638C7FE49A8E315F66 /* ObjCException.m in Sources */ = {isa = PBXBuildFile; fileRef = 05BA7E79EB771493363714C9 /* ObjCException.m */; };
 		690629A221C0B2D3AF0614E8 /* ThinkingTicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3C5262AB9E70E3D777261D /* ThinkingTicker.swift */; };
@@ -52,6 +54,7 @@
 		2AD9780107F3E482F32CD776 /* EyeBehavior.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EyeBehavior.swift; sourceTree = "<group>"; };
 		2E404342CB16B438491CB798 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
 		3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectableMarkdown.swift; sourceTree = "<group>"; };
+		433342E41FCEE371913C70E6 /* TTSService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSService.swift; sourceTree = "<group>"; };
 		5E580CFFF1DF3537B702113D /* DynamicNotchControllable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotchControllable.swift; sourceTree = "<group>"; };
 		5F6AD29B8E117B1936AE79F5 /* ivi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ivi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		61C0416B26DD1E33C5CF7573 /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
@@ -77,6 +80,7 @@
 		EE118A880070B6EE4BDA98BE /* DynamicNotch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotch.swift; sourceTree = "<group>"; };
 		F1923CD2512B661D34457816 /* DynamicNotchStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotchStyle.swift; sourceTree = "<group>"; };
 		F73D81737775D3A93A0DD464 /* BlurModifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlurModifier.swift; sourceTree = "<group>"; };
+		FF4396C3036BE87D92A25EEA /* TTSPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSPlayer.swift; sourceTree = "<group>"; };
 		FFC1478C0EB3E3CCCB931FDF /* VisualEffectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualEffectView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -152,6 +156,8 @@
 				878C32E27E2CDD339DC67A14 /* SettingsView.swift */,
 				70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */,
 				DA3C5262AB9E70E3D777261D /* ThinkingTicker.swift */,
+				FF4396C3036BE87D92A25EEA /* TTSPlayer.swift */,
+				433342E41FCEE371913C70E6 /* TTSService.swift */,
 				2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */,
 				6B3C3E72C8206CDC18C65894 /* NotchKit */,
 			);
@@ -250,6 +256,8 @@
 				E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */,
 				39149A0863AB31512E7F8C6E /* SettingsView.swift in Sources */,
 				9620655004D37A4BBCB05A01 /* SidecarService.swift in Sources */,
+				6268133B0D30342C83C8D431 /* TTSPlayer.swift in Sources */,
+				59103001256AAAB83D62A57E /* TTSService.swift in Sources */,
 				690629A221C0B2D3AF0614E8 /* ThinkingTicker.swift in Sources */,
 				DADCC88007132BFC45AF248F /* VisualEffectView.swift in Sources */,
 				CD46CABEA2B4A0DA490039E4 /* VoiceManager.swift in Sources */,

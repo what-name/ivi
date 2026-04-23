@@ -21,6 +21,8 @@ class NotchState: ObservableObject {
     @Published var activeTool: String? = nil
     @Published var activitySummaries: [String] = []
     @Published var isRecording: Bool = false
+    /// True when the current turn was triggered by voice input — enables TTS for the response.
+    var lastInputWasVoice: Bool = false
 
     /// Screen capture task — started on first keystroke or Control press, awaited at submit
     private var screenCaptureTask: Task<ScreenCaptureResult?, Never>?
@@ -60,6 +62,9 @@ class NotchState: ObservableObject {
                     self.streamingText += "\n\n"
                 }
                 self.streamingText += token
+                if self.lastInputWasVoice {
+                    TTSService.shared.feedToken(token)
+                }
             }
         }
 
@@ -74,6 +79,10 @@ class NotchState: ObservableObject {
                         content: finalText,
                         activities: self.activitySummaries
                     ))
+                }
+                if self.lastInputWasVoice {
+                    TTSService.shared.flush()
+                    self.lastInputWasVoice = false
                 }
                 self.streamingText = ""
                 self.activitySummaries = []
