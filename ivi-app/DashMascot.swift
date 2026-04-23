@@ -71,13 +71,54 @@ struct DashMascot: View {
         // If a transition is in flight, sample the previous behavior at its
         // own phase clock and lerp toward the current. Each behavior keeps
         // its own time — we blend the results, not the phases.
-        let base: EyeState
+        var base: EyeState
         if let prev = previousBehavior, blend < 1.0 {
             let prevState = prev.state(at: phase(for: prev, index: index, t: t))
             base = prevState.lerp(to: currState, t: blend)
         } else {
             base = currState
         }
+
+        // ── CONTINUOUS GAZE MICRO-DRIFT ──
+        // Applied BEFORE perspective morph so the drift flows through to
+        // bar-asymmetry naturally. Depends only on `t`, not per-bar, so
+        // both bars see the same drifted gaze — they morph as a pair.
+        // This is the critical "thinking during holds" behavior: the gaze
+        // subtly scans around the held target, producing continuous
+        // perspective shift that reads as "actively searching/considering."
+        let gazeDriftX = sin(t * 0.41) * 0.04 + sin(t * 0.67) * 0.03
+        let gazeDriftY = cos(t * 0.53) * 0.035 + sin(t * 0.79) * 0.025
+        base.lookX += gazeDriftX
+        base.lookY += gazeDriftY
+
+        // ── PER-BAR PERSPECTIVE MORPH ──
+        // A no-pupil two-bar character can't convey gaze via pupil rotation,
+        // so we fake perspective foreshortening: looking right → right bar
+        // grows taller + narrower, left bar grows shorter + wider.
+        //
+        // Magnitudes dialed to read as directional without making the two
+        // bars feel visually disconnected — "pair of eyes in one skull,"
+        // not "two independent entities."
+        let isLeftBar = (index == 0)
+        let lookXSign: Double = isLeftBar ? -1.0 : 1.0
+        let perspectiveScaleY = 1.0 + base.lookX * lookXSign * 0.11
+        let perspectiveScaleX = 1.0 - base.lookX * lookXSign * 0.05
+        let eyelidScaleY = 1.0 - max(-0.08, min(0.14, base.lookY * 0.14))
+
+        base.scaleX *= perspectiveScaleX
+        base.scaleY *= perspectiveScaleY * eyelidScaleY
+        base.rotation += base.lookX * 0.8
+
+        // ── POSITIONAL + BREATH MICRO-DRIFT ──
+        // Translate wander (~1px) + scaleY breath-like flutter (~3%).
+        // Per-bar phase offset desyncs the two bars organically.
+        let barPhaseOffset = Double(index) * 0.7
+        let driftX = sin(t * 0.83 + barPhaseOffset) * 0.60 + sin(t * 1.31 + barPhaseOffset * 1.6) * 0.40
+        let driftY = cos(t * 0.71 + barPhaseOffset * 1.3) * 0.55 + sin(t * 1.17 + barPhaseOffset * 0.8) * 0.35
+        let driftScaleY = 1.0 + sin(t * 0.93 + barPhaseOffset * 2.1) * 0.032
+        base.translateX += driftX
+        base.translateY += driftY
+        base.scaleY *= driftScaleY
 
         // Tint: interpolate RGB components. Cream → cyan / amber / red without
         // a pop at the transition boundary.
