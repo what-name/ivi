@@ -22,6 +22,22 @@ struct EyeState {
     var scaleX: Double = 1
     var scaleY: Double = 1
     var opacity: Double = 1
+
+    /// Component-wise linear interpolation to another state. Used during
+    /// behavior transitions so the mascot morphs from its current motion
+    /// (running under `previousBehavior`) to the new motion (running under
+    /// `behavior`) without snapping. `t` is 0...1.
+    func lerp(to other: EyeState, t: Double) -> EyeState {
+        let t = max(0, min(1, t))
+        return EyeState(
+            translateX: translateX + (other.translateX - translateX) * t,
+            translateY: translateY + (other.translateY - translateY) * t,
+            rotation:   rotation   + (other.rotation   - rotation)   * t,
+            scaleX:     scaleX     + (other.scaleX     - scaleX)     * t,
+            scaleY:     scaleY     + (other.scaleY     - scaleY)     * t,
+            opacity:    opacity    + (other.opacity    - opacity)    * t
+        )
+    }
 }
 
 /// A full eye behavior: a looping sequence of keyframes. Stateless data —
@@ -96,6 +112,11 @@ private extension EyeState {
 
 /// Stacks amp-reactive scaleY + color + glow on top of a behavior's base motion.
 /// `nil` for non-voice states (idle, future thinking, future tool use).
+///
+/// `strength` is the overlay's overall presence — multiplies the amp/peak/glow
+/// contributions so we can fade the voice layer in/out during a mode transition
+/// without yanking the shadow off. At strength=0 the overlay contributes
+/// nothing (equivalent to `voice: nil`); at 1.0 it's fully live.
 struct VoiceOverlay {
     var amp: Double
     var peak: Double
@@ -107,6 +128,9 @@ struct VoiceOverlay {
     /// Color brightness at silence. 1.0 = always full color; 0.45 matches the
     /// legacy red→dark-red interpolation (0x6A0E0A ≈ 45% of ARC.red).
     var silenceDim: Double = 0.45
+    /// Overall overlay presence, 0...1. Used to fade the voice layer during
+    /// mode transitions. 0 = no contribution, 1 = fully active.
+    var strength: Double = 1.0
 }
 
 // MARK: - Behavior library
