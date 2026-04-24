@@ -31,6 +31,7 @@ final class TTSService: ObservableObject {
     private var currentTask: Task<Void, Never>?
     private var activeSession: URLSession?
     private var isCancelled = false
+    private var sentenceIndex = 0
 
     private let abbreviations: Set<String> = [
         "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.",
@@ -44,8 +45,9 @@ final class TTSService: ObservableObject {
 
     /// Feed a streaming token from the LLM response.
     func feedToken(_ token: String) {
-        if sentenceBuffer.isEmpty {
+        if sentenceBuffer.isEmpty && sentenceQueue.isEmpty && !isGenerating {
             isCancelled = false
+            sentenceIndex = 0
             ttsLog("First token received, TTS pipeline active")
         }
         sentenceBuffer += token
@@ -77,6 +79,7 @@ final class TTSService: ObservableObject {
         activeSession = nil
         sentenceBuffer = ""
         sentenceQueue.removeAll()
+        sentenceIndex = 0
         isGenerating = false
         TTSPlayer.shared.stop()
         isSpeaking = false
@@ -149,10 +152,12 @@ final class TTSService: ObservableObject {
         isSpeaking = true
 
         let sentence = sentenceQueue.removeFirst()
-        ttsLog("Generating: \(sentence.prefix(80))")
+        let isContinuation = sentenceIndex > 0
+        sentenceIndex += 1
+        ttsLog("Generating [\(sentenceIndex - 1)]\(isContinuation ? " [cont]" : ""): \(sentence.prefix(80))")
 
         currentTask = Task { [weak self] in
-            await self?.generateAndPlay(sentence)
+            await self?.generateAndPlay(sentence, continueProsody: isContinuation)
             guard let self else { return }
             self.isGenerating = false
             if self.sentenceQueue.isEmpty && self.sentenceBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -164,13 +169,14 @@ final class TTSService: ObservableObject {
 
     // MARK: - HTTP Streaming to TTS Sidecar
 
-    private func generateAndPlay(_ text: String) async {
+    private func generateAndPlay(_ text: String, continueProsody: Bool = false) async {
         let url = ttsBase.appendingPathComponent("speak")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 30
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text])
+        let body: [String: Any] = ["text": text, "continue": continueProsody]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let delegate = TTSStreamDelegate(
