@@ -50,7 +50,7 @@ final class TTSService: ObservableObject {
             sentenceIndex = 0
             ttsLog("First token received, TTS pipeline active")
         }
-        sentenceBuffer += token
+        sentenceBuffer += preprocess(token)
         extractAndQueueSentences()
     }
 
@@ -59,13 +59,9 @@ final class TTSService: ObservableObject {
         let remaining = sentenceBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         ttsLog("flush() — remaining='\(remaining)' isCancelled=\(isCancelled) isGenerating=\(isGenerating) queueCount=\(sentenceQueue.count)")
         sentenceBuffer = ""
-        if !remaining.isEmpty {
-            let preprocessed = preprocess(remaining)
-            ttsLog("flush() — preprocessed='\(preprocessed)'")
-            if !preprocessed.isEmpty {
-                sentenceQueue.append(preprocessed)
-                ttsLog("flush() — queued, now \(sentenceQueue.count) items. calling processQueue")
-            }
+        if !remaining.isEmpty && remaining.rangeOfCharacter(from: .alphanumerics) != nil {
+            sentenceQueue.append(remaining)
+            ttsLog("flush() — queued, now \(sentenceQueue.count) items. calling processQueue")
         }
         processQueue()
     }
@@ -100,9 +96,8 @@ final class TTSService: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             sentenceBuffer = String(sentenceBuffer[range.upperBound...])
 
-            let preprocessed = preprocess(sentence)
-            if !preprocessed.isEmpty {
-                sentenceQueue.append(preprocessed)
+            if !sentence.isEmpty && sentence.rangeOfCharacter(from: .alphanumerics) != nil {
+                sentenceQueue.append(sentence)
             }
         }
         processQueue()
@@ -114,25 +109,37 @@ final class TTSService: ObservableObject {
             let ch = chars[i]
             guard ch == "." || ch == "!" || ch == "?" else { continue }
 
-            // Skip decimal numbers: "3.5", "46.70"
-            if ch == "." && i > 0 && i < chars.count - 1 && chars[i-1].isNumber && chars[i+1].isNumber {
-                continue
-            }
+            // Must have at least one character after to confirm boundary
+            guard i < chars.count - 1 else { continue }
 
-            // Skip known abbreviations
+            let next = chars[i + 1]
+
             if ch == "." {
+                // Anything directly after the period (no space) → not a sentence end
+                // Catches: fast.py, 3.5, 0.31.2, fatsecret.com, ivi.app
+                if next.isLetter || next.isNumber { continue }
+
+                // Numbered lists: "1. ", "2. ", "10. "
+                if next == " " || next == "\t" {
+                    var j = i - 1
+                    while j >= 0 && chars[j].isNumber { j -= 1 }
+                    if j < i - 1 && (j < 0 || chars[j] == " " || chars[j] == "\n" || chars[j] == "\t") {
+                        continue
+                    }
+                }
+
+                // Known abbreviations: mr., dr., u.s., etc.
                 let beforeDot = String(text[text.startIndex...text.index(text.startIndex, offsetBy: i)]).lowercased()
                 if abbreviations.contains(where: { beforeDot.hasSuffix($0) }) {
                     continue
                 }
             }
 
-            // Need at least one character after the boundary (space or more text)
-            // to confirm it's a real sentence end, not a partial token
-            if i < chars.count - 1 {
-                let idx = text.index(text.startIndex, offsetBy: i + 1)
-                return text.startIndex..<idx
-            }
+            // For ! and ?, require a space after (same logic: "what?!" shouldn't split)
+            if (ch == "!" || ch == "?") && next.isLetter { continue }
+
+            let idx = text.index(text.startIndex, offsetBy: i + 1)
+            return text.startIndex..<idx
         }
         return nil
     }
@@ -205,6 +212,12 @@ final class TTSService: ObservableObject {
     func preprocess(_ text: String) -> String {
         var result = text
 
+        // Strip citation/source blocks — everything after "Sources:" or "References:"
+        if let range = result.range(of: "\\n\\s*(Sources|References)\\s*:.*",
+                                     options: [.regularExpression, .caseInsensitive]) {
+            result = String(result[result.startIndex..<range.lowerBound])
+        }
+
         // ivi → ivy (case-insensitive)
         result = result.replacingOccurrences(
             of: "\\bivi\\b",
@@ -250,14 +263,27 @@ final class TTSService: ObservableObject {
             options: .regularExpression
         )
 
-        // Collapse multiple spaces/newlines
+        // Strip markdown list markers: "- item" → "item"
         result = result.replacingOccurrences(
-            of: "\\s+",
+            of: "(?:^|\\n)\\s*[-*]\\s+",
             with: " ",
             options: .regularExpression
         )
 
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Collapse multiple spaces/newlines into single space (but preserve leading/trailing
+        // so chunk boundaries don't lose word spacing)
+        result = result.replacingOccurrences(
+            of: "[\\t\\n\\r]+",
+            with: " ",
+            options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: "  +",
+            with: " ",
+            options: .regularExpression
+        )
+
+        return result
     }
 }
 
