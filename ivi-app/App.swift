@@ -109,6 +109,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         process.executableURL = URL(fileURLWithPath: bunPath)
         process.arguments = ["run", serverPath]
         process.currentDirectoryURL = sidecarDir
+        var env = ProcessInfo.processInfo.environment
+        env["BUN_PATH"] = bunPath
+        process.environment = env
 
         // Log sidecar output to file
         let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
@@ -336,6 +339,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func findBun() -> String? {
+        // Prefer the copy bundled inside the .app (zero external dependencies)
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bun").path,
+           FileManager.default.fileExists(atPath: bundled) {
+            return bundled
+        }
+        // Dev fallback: system-installed bun
         let paths = [
             "\(NSHomeDirectory())/.bun/bin/bun",
             "/usr/local/bin/bun",

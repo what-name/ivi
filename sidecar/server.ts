@@ -63,6 +63,7 @@ const MCP_PATH = resolve(dirname(import.meta.path), "ivi-mcp.ts");
 const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
 const MEMORY_MAX_CHARS = 8000; // ~2000 tokens
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const BUN = process.env.BUN_PATH || "bun";
 const IVI_PROXY_URL =
   process.env.IVI_PROXY_URL ||
   "https://ivi-proxy.example.workers.dev";
@@ -307,7 +308,7 @@ function spawnCli() {
       PreToolUse: [
         {
           matcher: "Bash",
-          hooks: [{ type: "command", command: `bun ${SAFETY_HOOK_PATH}` }],
+          hooks: [{ type: "command", command: `${BUN} ${SAFETY_HOOK_PATH}` }],
         },
       ],
     },
@@ -320,7 +321,7 @@ function spawnCli() {
   const spawnStart = Date.now();
 
   const proc = spawn(
-    "bun",
+    BUN,
     [
       CLI_PATH,
       "--print",
@@ -335,7 +336,7 @@ function spawnCli() {
       JSON.stringify({
         mcpServers: {
           ivi: {
-            command: "bun",
+            command: BUN,
             args: [MCP_PATH],
             env: {
               IVI_PROXY_URL,

@@ -7,3 +7,5 @@ node_modules/
 sidecar/.env
 website/.astro/
 website/dist/
+.bun-cache/
+holler/

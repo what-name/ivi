@@ -37,5 +37,9 @@ targets:
         CLANG_ENABLE_OBJC_ARC: "YES"
     dependencies:
       - package: FluidAudio
+    preBuildScripts:
+      - name: Bundle Bun Runtime
+        script: '"${PROJECT_DIR}/scripts/bundle-bun.sh"'
+        shell: /bin/bash
     entitlements:
       path: ivi-app/ivi.entitlements

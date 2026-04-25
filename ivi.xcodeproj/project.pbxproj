@@ -171,6 +171,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 914931FD83A2CC6A1A7A0550 /* Build configuration list for PBXNativeTarget "ivi" */;
 			buildPhases = (
+				5644555FA56B023587C6C99D /* Bundle Bun Runtime */,
 				6D5CDDF89ED271DDEB12ED1A /* Sources */,
 				96D05622EBF74F5F33EDC33C /* Frameworks */,
 			);
@@ -222,6 +223,27 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		5644555FA56B023587C6C99D /* Bundle Bun Runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Bun Runtime";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"${PROJECT_DIR}/scripts/bundle-bun.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		6D5CDDF89ED271DDEB12ED1A /* Sources */ = {
