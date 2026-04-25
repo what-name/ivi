@@ -752,8 +752,7 @@ async function processMessage(
               answerText += delta.text;
               // Log delta size and content for debugging streaming smoothness
               const deltaLen = delta.text.length;
-              const preview = delta.text.length <= 40 ? delta.text : delta.text.substring(0, 37) + "...";
-              console.log(`[ivi] text_delta: ${deltaLen} chars — ${JSON.stringify(preview)}`);
+              console.log(`[ivi] text_delta: ${deltaLen} chars — ${JSON.stringify(delta.text)}`);
               emit({ type: "text", content: delta.text });
             }
 

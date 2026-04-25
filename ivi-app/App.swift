@@ -243,7 +243,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let venvPython = URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent("Desktop/Files/AI/ivi/audio-test/.venv-tts-bench/bin/python3").path
-        let scriptPath = sidecarDir.appendingPathComponent("tts-sidecar.py").path
+        let scriptPath = sidecarDir.appendingPathComponent("tts-sidecar-fast.py").path
 
         guard FileManager.default.fileExists(atPath: venvPython) else {
             logger.warning("TTS venv not found at \(venvPython) — TTS disabled")

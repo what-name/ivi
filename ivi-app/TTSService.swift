@@ -57,11 +57,11 @@ final class TTSService: ObservableObject {
     /// Flush remaining text when LLM turn completes.
     func flush() {
         let remaining = sentenceBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        ttsLog("flush() — remaining='\(remaining.prefix(80))' isCancelled=\(isCancelled) isGenerating=\(isGenerating) queueCount=\(sentenceQueue.count)")
+        ttsLog("flush() — remaining='\(remaining)' isCancelled=\(isCancelled) isGenerating=\(isGenerating) queueCount=\(sentenceQueue.count)")
         sentenceBuffer = ""
         if !remaining.isEmpty {
             let preprocessed = preprocess(remaining)
-            ttsLog("flush() — preprocessed='\(preprocessed.prefix(80))'")
+            ttsLog("flush() — preprocessed='\(preprocessed)'")
             if !preprocessed.isEmpty {
                 sentenceQueue.append(preprocessed)
                 ttsLog("flush() — queued, now \(sentenceQueue.count) items. calling processQueue")
@@ -154,7 +154,7 @@ final class TTSService: ObservableObject {
         let sentence = sentenceQueue.removeFirst()
         let isContinuation = sentenceIndex > 0
         sentenceIndex += 1
-        ttsLog("Generating [\(sentenceIndex - 1)]\(isContinuation ? " [cont]" : ""): \(sentence.prefix(80))")
+        ttsLog("Generating [\(sentenceIndex - 1)]\(isContinuation ? " [cont]" : ""): \(sentence)")
 
         currentTask = Task { [weak self] in
             await self?.generateAndPlay(sentence, continueProsody: isContinuation)
@@ -184,7 +184,7 @@ final class TTSService: ObservableObject {
                     TTSPlayer.shared.scheduleAudio(data)
                 },
                 onComplete: { totalBytes in
-                    ttsLog("Streamed \(totalBytes) bytes (\(String(format: "%.1f", Double(totalBytes) / 4.0 / 24000.0))s) for: \(text.prefix(40))")
+                    ttsLog("Streamed \(totalBytes) bytes (\(String(format: "%.1f", Double(totalBytes) / 4.0 / 24000.0))s) for: \(text)")
                     continuation.resume()
                 },
                 onError: { error in
