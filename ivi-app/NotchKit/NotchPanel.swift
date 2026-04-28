@@ -26,10 +26,14 @@ final class NotchPanel: NSPanel {
         self.hasShadow = false
         self.backgroundColor = .clear
         self.level = .screenSaver
-        self.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        self.hidesOnDeactivate = false
+        self.isReleasedWhenClosed = false
+        self.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     }
 
     override var canBecomeKey: Bool {
         allowsKeyStatus
     }
+
+    override var canBecomeMain: Bool { false }
 }

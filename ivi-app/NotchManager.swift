@@ -2,6 +2,19 @@ import AppKit
 import Combine
 import SwiftUI
 
+private let notchLogFile = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/ivi/swift.log")
+
+private func notchLog(_ message: String) {
+    let df = DateFormatter()
+    df.dateFormat = "HH:mm:ss.SSS"
+    let line = "[\(df.string(from: Date()))] [notch] \(message)\n"
+    guard let data = line.data(using: .utf8),
+          let fp = fopen(notchLogFile.path, "a") else { return }
+    fwrite((data as NSData).bytes, 1, data.count, fp)
+    fclose(fp)
+}
+
 // MARK: - Compact Indicator Views
 
 struct CompactLeadingView: View {
@@ -36,10 +49,16 @@ final class NotchManager: ObservableObject {
     static let shared = NotchManager()
 
     @Published var isVisible = false
+    /// True when the notch was shown passively (visual-only, no keyboard focus).
+    /// A subsequent toggle() promotes to active instead of hiding.
+    private var isPassive = false
+    /// The app that had focus before ivi activated. Restored on hide.
+    private var previousApp: NSRunningApplication?
     /// True when notch is in compact mode (showing indicator in notch ears)
     @Published var isCompact = false
 
     private var notch: DynamicNotch<NotchExpandedView, CompactLeadingView, CompactTrailingView>?
+    private weak var cachedTextField: NSTextField?
     private var escapeMonitor: Any?
     private var localEscapeMonitor: Any?
     private var isTransitioning = false
@@ -53,14 +72,17 @@ final class NotchManager: ObservableObject {
         setupDoneObserver()
     }
 
-    /// Watch for ivi finishing while in compact mode → update indicator
+    /// When ivi finishes a turn, reclaim focus only if the panel is still
+    /// key — i.e. the user hasn't clicked away to another app.
     private func setupDoneObserver() {
         doneObserver = NotchState.shared.$isStreaming
             .combineLatest(NotchState.shared.$isLoading)
             .sink { [weak self] isStreaming, isLoading in
-                guard let self, self.isCompact, !isStreaming, !isLoading else { return }
-                // ivi finished while compact — keep showing the checkmark
-                // User dismisses manually via Option+Space or Escape
+                guard let self, !isStreaming, !isLoading else { return }
+                if self.isVisible && !self.isCompact && !self.isPassive,
+                   self.notch?.panel?.isKeyWindow == true {
+                    self.focusInput()
+                }
             }
     }
 
@@ -104,10 +126,19 @@ final class NotchManager: ObservableObject {
     }
 
     func toggle() {
+        notchLog("toggle: isVisible=\(isVisible) isPassive=\(isPassive) isCompact=\(isCompact) isTransitioning=\(isTransitioning)")
+        // Passive → active promotion always allowed, even mid-transition.
+        // Just flip the flag — expand's completion checks isPassive and
+        // will call focusInput() when the animation finishes.
+        if isVisible && isPassive {
+            isPassive = false
+            if !isTransitioning { focusInput() }
+            return
+        }
+
         if isTransitioning { return }
 
         if isCompact {
-            // Compact → expand to full
             expandFromCompact()
         } else if isVisible {
             hide()
@@ -126,8 +157,24 @@ final class NotchManager: ObservableObject {
         showInternal(passive: true)
     }
 
+    private func ensureNotch() -> DynamicNotch<NotchExpandedView, CompactLeadingView, CompactTrailingView> {
+        if let notch { return notch }
+        let newNotch = DynamicNotch(
+            hoverBehavior: [],
+            style: .notch(topCornerRadius: 12, bottomCornerRadius: 22)
+        ) {
+            NotchExpandedView()
+        } compactLeading: {
+            CompactLeadingView()
+        } compactTrailing: {
+            CompactTrailingView()
+        }
+        self.notch = newNotch
+        return newNotch
+    }
+
     private func showInternal(passive: Bool) {
-        // If already visible, just re-focus (unless passive)
+        notchLog("show: passive=\(passive) isVisible=\(isVisible) isTransitioning=\(isTransitioning)")
         if isVisible {
             if !passive { focusInput() }
             return
@@ -152,62 +199,50 @@ final class NotchManager: ObservableObject {
             NotchState.shared.inputText = ""
         }
 
-        let newNotch = DynamicNotch(
-            hoverBehavior: [],
-            style: .notch(topCornerRadius: 12, bottomCornerRadius: 22)
-        ) {
-            NotchExpandedView()
-        } compactLeading: {
-            CompactLeadingView()
-        } compactTrailing: {
-            CompactTrailingView()
-        }
-
-        self.notch = newNotch
+        let notch = ensureNotch()
         self.isVisible = true
+        self.isPassive = passive
 
         Task {
-            await newNotch.expand()
+            await notch.expand()
             self.isTransitioning = false
-            if !passive {
+            // Check current isPassive, not the original parameter — toggle()
+            // may have promoted passive→active while expand was running.
+            if !self.isPassive {
                 self.focusInput()
             }
         }
     }
 
     func hide() {
+        notchLog("hide: isVisible=\(isVisible) isStreaming=\(NotchState.shared.isStreaming)")
         guard isVisible else { return }
         guard !isTransitioning else { return }
         isTransitioning = true
         isVisible = false
+        isPassive = false
 
-        // If ivi is still working, go to compact mode instead of hiding
+        // If ivi is still working, go to compact mode instead of hiding.
+        // Still restore focus — compact is just a visual indicator.
         if NotchState.shared.isStreaming || NotchState.shared.isLoading {
             isCompact = true
+            restorePreviousApp()
             Task {
                 if let notch {
                     await notch.compact()
                 }
             }
-            // Clear transitioning optimistically — as far as NotchManager is
-            // concerned, state is now "compact" and further toggles can run.
-            // The compact animation continues in the background.
             isTransitioning = false
             return
         }
 
-        // Nothing in flight — fully hide
-        let currentNotch = notch
-        self.notch = nil
-
+        // Hide the window but keep the notch alive for fast re-show
+        restorePreviousApp()
         Task {
-            if let currentNotch {
-                await currentNotch.hide()
+            if let notch {
+                await notch.hide()
             }
         }
-        // Clear synchronously — a quick re-press during the close animation
-        // should be able to immediately schedule a new show(). The closing
-        // panel's Task retains itself via the capture, so it completes cleanly.
         isTransitioning = false
     }
 
@@ -230,13 +265,11 @@ final class NotchManager: ObservableObject {
     private func hideCompact() {
         guard isCompact else { return }
         isCompact = false
-
-        let currentNotch = notch
-        self.notch = nil
+        restorePreviousApp()
 
         Task {
-            if let currentNotch {
-                await currentNotch.hide()
+            if let notch {
+                await notch.hide()
             }
         }
     }
@@ -244,7 +277,6 @@ final class NotchManager: ObservableObject {
     /// Interrupt ivi and dismiss — for explicit Escape "stop" action
     func interruptAndHide() {
         if isCompact {
-            // Escape while compact = interrupt + hide compact
             if NotchState.shared.isStreaming || NotchState.shared.isLoading {
                 SidecarService.shared.interrupt()
                 NotchState.shared.clearStreaming()
@@ -261,33 +293,73 @@ final class NotchManager: ObservableObject {
         guard !isTransitioning else { return }
         isTransitioning = true
         isVisible = false
+        isPassive = false
 
-        let currentNotch = notch
-        self.notch = nil
-
+        restorePreviousApp()
         Task {
-            if let currentNotch {
-                await currentNotch.hide()
+            if let notch {
+                await notch.hide()
             }
             self.isTransitioning = false
         }
     }
 
     private func focusInput() {
-        NSApp.activate(ignoringOtherApps: true)
+        guard let panel = notch?.panel else {
+            notchLog("focusInput: panel nil")
+            return
+        }
+        notchLog("focusInput: isKey=\(panel.isKeyWindow) isVisible=\(panel.isVisible) screen=\(panel.screen?.localizedName ?? "none")")
 
-        // NSPanels at floating level are inconsistent about becoming key on first
-        // show — sometimes the text field's FocusState doesn't resolve because the
-        // window isn't first-responder yet. Retry at three intervals so at least
-        // one attempt lands after the panel has finished animating in.
-        for delay in [0.08, 0.22, 0.45] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                for window in NSApp.windows where window.isVisible && window.level.rawValue >= NSWindow.Level.floating.rawValue {
-                    window.makeKey()
-                    break
+        if let frontApp = NSWorkspace.shared.frontmostApplication,
+           frontApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = frontApp
+        }
+
+        NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
+        panel.makeKeyAndOrderFront(nil)
+        NotchState.shared.shouldFocusInput = true
+        makeTextFieldFirstResponder(in: panel)
+
+        for delay in [0.1, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let panel = self?.notch?.panel else { return }
+                if !panel.isKeyWindow {
+                    NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
+                    panel.makeKeyAndOrderFront(nil)
                 }
                 NotchState.shared.shouldFocusInput = true
+                self?.makeTextFieldFirstResponder(in: panel)
             }
         }
+    }
+
+    private func restorePreviousApp() {
+        previousApp = nil
+        NSApp.hide(nil)
+    }
+
+    private func makeTextFieldFirstResponder(in window: NSWindow) {
+        if let cached = cachedTextField, cached.window === window {
+            window.makeFirstResponder(cached)
+            return
+        }
+        guard let contentView = window.contentView else { return }
+        if let tf = Self.findTextField(in: contentView) {
+            cachedTextField = tf
+            window.makeFirstResponder(tf)
+        }
+    }
+
+    private static func findTextField(in view: NSView) -> NSTextField? {
+        if let tf = view as? NSTextField, tf.isEditable {
+            return tf
+        }
+        for subview in view.subviews {
+            if let found = findTextField(in: subview) {
+                return found
+            }
+        }
+        return nil
     }
 }

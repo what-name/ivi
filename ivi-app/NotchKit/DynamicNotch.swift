@@ -3,7 +3,8 @@
 //  NotchKit — ivi's fork of DynamicNotchKit
 //
 //  Original by Kai Azim (DynamicNotchKit), 2023-08-24
-//  Modified: Always notch-style (no floating), uses NotchPanel
+//  Modified: Always notch-style (no floating), uses NotchPanel.
+//  Persistent window — created once, shown/hidden via orderFront/orderOut.
 //
 
 import SwiftUI
@@ -30,6 +31,11 @@ final class DynamicNotch<Expanded, CompactLeading, CompactTrailing>: ObservableO
     @Published private(set) var isHovering: Bool = false
 
     private var closePanelTask: Task<(), Never>?
+
+    /// Direct reference to the panel — avoids searching NSApp.windows.
+    var panel: NotchPanel? {
+        windowController?.window as? NotchPanel
+    }
 
     init(
         hoverBehavior: DynamicNotchHoverBehavior = .all,
@@ -69,7 +75,7 @@ final class DynamicNotch<Expanded, CompactLeading, CompactTrailing>: ObservableO
             let sequence = NotificationCenter.default.notifications(named: NSApplication.didChangeScreenParametersNotification)
             for await _ in sequence.map(\.name) {
                 if let screen = NSScreen.screens.first {
-                    initializeWindow(screen: screen)
+                    repositionWindow(for: screen)
                 }
             }
         }
@@ -99,18 +105,14 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
 
-        let needsNewWindow = state == .hidden || windowController?.window?.screen != screen
+        let needsShow = windowController == nil || panel?.isVisible != true
 
-        if needsNewWindow {
-            // Create window but don't show it yet
-            initializeWindow(screen: screen, orderFront: false)
+        ensureWindow(for: screen)
 
-            // Start animation BEFORE showing window — hides initial misaligned frames
+        if needsShow {
             withAnimation(style.openingAnimation) {
                 self.state = .expanded
             }
-
-            // Now show window with animation already in progress
             showWindow()
         } else {
             Task { @MainActor in
@@ -147,17 +149,14 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
 
-        let needsNewWindow = state == .hidden || windowController?.window?.screen != screen
+        let needsShow = windowController == nil || panel?.isVisible != true
 
-        if needsNewWindow {
-            // Create window but don't show it yet
-            initializeWindow(screen: screen, orderFront: false)
+        ensureWindow(for: screen)
 
-            // Start animation BEFORE showing window
+        if needsShow {
             withAnimation(style.openingAnimation) {
                 self.state = .compact
             }
-
             showWindow()
         } else {
             Task { @MainActor in
@@ -209,21 +208,18 @@ extension DynamicNotch {
 
         closePanelTask?.cancel()
         closePanelTask = Task {
-            try? await Task.sleep(for: .seconds(0.14)) // Wait for most of 0.18s close animation
+            try? await Task.sleep(for: .seconds(0.14))
 
-            // Brief fade to hide closing alignment glitch
-            await fadeOutWindow(duration: 0.04)
+            await fadeOutAndHideWindow(duration: 0.04)
 
             guard Task.isCancelled != true else { return }
-            deinitializeWindow()
             completion?()
         }
     }
 
-    /// Fades out the window smoothly before closing.
     @MainActor
-    private func fadeOutWindow(duration: Double = 0.1) async {
-        guard let window = windowController?.window else { return }
+    private func fadeOutAndHideWindow(duration: Double = 0.1) async {
+        guard let window = panel else { return }
 
         await withCheckedContinuation { continuation in
             NSAnimationContext.runAnimationGroup { context in
@@ -231,16 +227,17 @@ extension DynamicNotch {
                 context.timingFunction = CAMediaTimingFunction(name: .easeIn)
                 window.animator().alphaValue = 0
             } completionHandler: {
+                window.orderOut(nil)
                 continuation.resume()
             }
         }
     }
+
 }
 
 // MARK: - Window Management
 
 private extension DynamicNotch {
-    /// Always returns .notch style — ivi uses notch-style popdown on all screens
     func effectiveStyle(for screen: NSScreen) -> DynamicNotchStyle {
         if style == .auto {
             return .notch
@@ -248,8 +245,11 @@ private extension DynamicNotch {
         return style
     }
 
-    func initializeWindow(screen: NSScreen, orderFront: Bool = true) {
-        deinitializeWindow()
+    func ensureWindow(for screen: NSScreen) {
+        if windowController != nil {
+            repositionWindow(for: screen)
+            return
+        }
 
         notchSize = screen.notchFrameWithMenubarAsBackup.size
         menubarHeight = screen.menubarHeight
@@ -265,6 +265,23 @@ private extension DynamicNotch {
         )
         panel.contentView = view
 
+        let frame = windowFrame(for: screen)
+        panel.setFrame(frame, display: false)
+        panel.layoutIfNeeded()
+
+        windowController = .init(window: panel)
+    }
+
+    func repositionWindow(for screen: NSScreen) {
+        notchSize = screen.notchFrameWithMenubarAsBackup.size
+        menubarHeight = screen.menubarHeight
+
+        guard let panel else { return }
+        let frame = windowFrame(for: screen)
+        panel.setFrame(frame, display: true)
+    }
+
+    func windowFrame(for screen: NSScreen) -> NSRect {
         let size = NSSize(
             width: screen.frame.width / 2,
             height: screen.frame.height * 0.75
@@ -273,42 +290,19 @@ private extension DynamicNotch {
             x: screen.frame.midX - (size.width / 2),
             y: screen.frame.maxY - size.height
         )
-
-        panel.setFrame(
-            NSRect(
-                origin: origin,
-                size: size
-            ),
-            display: false
-        )
-
-        panel.layoutIfNeeded()
-
-        if orderFront {
-            panel.orderFrontRegardless()
-        }
-
-        windowController = .init(window: panel)
+        return NSRect(origin: origin, size: size)
     }
 
-    /// Shows the window with a fade-in, after animation has already started.
     func showWindow() {
-        guard let window = windowController?.window else { return }
+        guard let window = panel else { return }
 
         window.alphaValue = 0
         window.orderFrontRegardless()
 
-        // Brief fade-in hides first misaligned frames of the opening animation
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.08
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             window.animator().alphaValue = 1
         }
-    }
-
-    func deinitializeWindow() {
-        guard let windowController else { return }
-        windowController.close()
-        self.windowController = nil
     }
 }
