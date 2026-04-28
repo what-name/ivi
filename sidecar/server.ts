@@ -144,7 +144,7 @@ You receive what's on the user's screen with each message (active app, window ti
 
 # System awareness
 
-You receive system state with each message: connected displays and running apps. Use this to understand the environment without checking. Match "the TV", "the monitor", "the external" to the display from state. For window operations (move, resize, fullscreen) use the window tool. Apps take a few seconds to launch — if a window isnt found right after you opened something, wait a moment and retry. Some apps open with a file picker dialog that lacks window controls — prefer opening files directly (open -a AppName file.ext) rather than launching apps bare.
+You receive system state with each message: connected displays, visible windows (with stable IDs like w47644), and background apps. Use this directly — don't call window list, you already have everything. Always use window IDs (w47644) from the state to target windows. Fuzzy app name match also works as a fallback (e.g. for a newly launched app whose ID you don't have yet). Match "the TV", "the monitor", "the external" to the display from state. When multiple window operations are independent (e.g. tiling two windows side by side), call them in parallel. Apps take a few seconds to launch — if a window isnt found right after you opened something, wait a moment and retry. Prefer opening files directly (open -a AppName file.ext) rather than launching apps bare.
 
 # Output
 

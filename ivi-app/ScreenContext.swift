@@ -229,25 +229,62 @@ enum ScreenContext {
         var lines: [String] = []
 
         // Displays
+        struct DisplaySlot {
+            let tag: String
+            let quartzFrame: CGRect
+        }
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        var displays: [DisplaySlot] = []
         for (i, screen) in NSScreen.screens.enumerated() {
             let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
             let isBuiltin = CGDisplayIsBuiltin(id) != 0
-            let name = screen.localizedName
-            let w = Int(screen.frame.width)
-            let h = Int(screen.frame.height)
+            let tag = "d\(i + 1)"
             let kind = isBuiltin ? "built-in" : "external"
-            lines.append("d\(i + 1) \(name) \(kind) \(w)x\(h)")
+            lines.append("\(tag) \(screen.localizedName) \(kind) \(Int(screen.frame.width))x\(Int(screen.frame.height))")
+            let f = screen.frame
+            displays.append(DisplaySlot(tag: tag, quartzFrame: CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)))
         }
 
-        // Running apps (user-visible only)
-        let apps = NSWorkspace.shared.runningApplications
+        // Windows via CGWindowList (same source as ivi-system window list)
+        var windowAppNames: Set<String> = []
+        var windowLines: [String] = []
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for entry in list {
+                guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+                      let ownerName = entry[kCGWindowOwnerName as String] as? String,
+                      let windowID = entry[kCGWindowNumber as String] as? CGWindowID,
+                      let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+                if ownerName == "ivi" { continue }
+                let w = bounds["Width"] ?? 0, h = bounds["Height"] ?? 0
+                if w < 50 || h < 50 { continue }
+
+                windowAppNames.insert(ownerName)
+                let mid = CGPoint(x: (bounds["X"] ?? 0) + w / 2, y: (bounds["Y"] ?? 0) + h / 2)
+                let dTag = displays.first(where: { $0.quartzFrame.contains(mid) })?.tag ?? displays.first?.tag ?? "d1"
+                let title = entry[kCGWindowName as String] as? String ?? ""
+                let suffix = (!title.isEmpty && title != ownerName) ? " \(title)" : ""
+                windowLines.append("\(dTag) w\(windowID) \(ownerName)\(suffix)")
+            }
+        }
+
+        if !windowLines.isEmpty {
+            lines.append("")
+            lines.append(contentsOf: windowLines)
+        }
+
+        // Apps running but without visible windows
+        let allApps = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.localizedName != nil && $0.localizedName != "ivi" }
             .compactMap { $0.localizedName }
             .sorted()
-        lines.append("Apps: \(apps.joined(separator: ", "))")
+        let backgroundApps = allApps.filter { !windowAppNames.contains($0) }
+        if !backgroundApps.isEmpty {
+            lines.append("")
+            lines.append("Apps without windows: \(backgroundApps.joined(separator: ", "))")
+        }
 
         let state = lines.joined(separator: "\n")
-        let fingerprint = "\(apps.joined(separator: ","))|\(NSScreen.screens.count)"
+        let fingerprint = "\(windowLines.joined(separator: "|"))|\(allApps.joined(separator: ","))|\(NSScreen.screens.count)"
         return (state, fingerprint)
     }
 
