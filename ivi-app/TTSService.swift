@@ -32,6 +32,8 @@ final class TTSService: ObservableObject {
     private var activeSession: URLSession?
     private var isCancelled = false
     private var sentenceIndex = 0
+    private var consecutiveFailures = 0
+    private let maxConsecutiveFailures = 2
 
     private let abbreviations: Set<String> = [
         "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.",
@@ -52,6 +54,8 @@ final class TTSService: ObservableObject {
         if sentenceBuffer.isEmpty && sentenceQueue.isEmpty && !isGenerating {
             isCancelled = false
             sentenceIndex = 0
+            consecutiveFailures = 0
+            AppDelegate.shared?.ensureTTSSidecarRunning()
             ttsLog("First token received, TTS pipeline active")
         }
         sentenceBuffer += preprocess(token)
@@ -168,8 +172,18 @@ final class TTSService: ObservableObject {
         ttsLog("Generating [\(sentenceIndex - 1)]\(isContinuation ? " [cont]" : ""): \(sentence)")
 
         currentTask = Task { [weak self] in
-            await self?.generateAndPlay(sentence, continueProsody: isContinuation)
+            AppDelegate.shared?.notifyTTSActivity()
+            let success = await self?.generateAndPlay(sentence, continueProsody: isContinuation) ?? false
             guard let self else { return }
+            if success {
+                self.consecutiveFailures = 0
+            } else {
+                self.consecutiveFailures += 1
+                if self.consecutiveFailures >= self.maxConsecutiveFailures {
+                    ttsLog("TTS failed \(self.consecutiveFailures)x consecutively — skipping remaining queue (\(self.sentenceQueue.count) items)")
+                    self.sentenceQueue.removeAll()
+                }
+            }
             self.isGenerating = false
             if self.sentenceQueue.isEmpty && self.sentenceBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 self.isSpeaking = false
@@ -180,7 +194,8 @@ final class TTSService: ObservableObject {
 
     // MARK: - HTTP Streaming to TTS Sidecar
 
-    private func generateAndPlay(_ text: String, continueProsody: Bool = false) async {
+    @discardableResult
+    private func generateAndPlay(_ text: String, continueProsody: Bool = false) async -> Bool {
         let url = ttsBase.appendingPathComponent("speak")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -189,18 +204,18 @@ final class TTSService: ObservableObject {
         let body: [String: Any] = ["text": text, "continue": continueProsody]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let delegate = TTSStreamDelegate(
                 onChunk: { data in
                     TTSPlayer.shared.scheduleAudio(data)
                 },
                 onComplete: { totalBytes in
                     ttsLog("Streamed \(totalBytes) bytes (\(String(format: "%.1f", Double(totalBytes) / 4.0 / 24000.0))s) for: \(text)")
-                    continuation.resume()
+                    continuation.resume(returning: totalBytes > 0)
                 },
                 onError: { error in
                     ttsLog("TTS error: \(error)")
-                    continuation.resume()
+                    continuation.resume(returning: false)
                 }
             )
             let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)

@@ -22,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventTap: CFMachPort?
     private var sidecarProcess: Process?
     private var ttsProcess: Process?
+    private var ttsStdinPipe: Pipe?
     private nonisolated(unsafe) var isShuttingDown = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -50,13 +51,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         requestAccessibilityIfNeeded()
         setupEventTap()
 
-        // Launch sidecars
+        // Launch main sidecar (TTS launched on demand by TTSService)
         launchSidecar()
-        launchTTSSidecar()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
+        ttsIdleTimer?.cancel()
         killSidecar()
         killTTSSidecar()
         killProcessesByName("tts-sidecar-holler.py")
@@ -239,6 +240,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - TTS Sidecar Management
 
+    private var ttsIdleTimer: DispatchSourceTimer?
+    private nonisolated(unsafe) var ttsIdleShutdown = false
+    private let ttsIdleTimeout: TimeInterval = 300
+    private var ttsRestartCount = 0
+    private let ttsMaxRestarts = 5
+    private let ttsBackoffBase: TimeInterval = 3
+
+    func ensureTTSSidecarRunning() {
+        resetTTSIdleTimer()
+        ttsIdleShutdown = false
+        ttsRestartCount = 0
+        guard ttsProcess == nil || ttsProcess?.isRunning != true else { return }
+        launchTTSSidecar()
+    }
+
+    func notifyTTSActivity() {
+        resetTTSIdleTimer()
+    }
+
+    private func resetTTSIdleTimer() {
+        ttsIdleTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + ttsIdleTimeout)
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.isShuttingDown else { return }
+            guard self.ttsProcess?.isRunning == true else { return }
+            logger.info("TTS sidecar idle for \(Int(self.ttsIdleTimeout))s — shutting down to free RAM")
+            self.ttsIdleShutdown = true
+            self.killTTSSidecar()
+            self.killProcessesByName("tts-sidecar-holler.py")
+        }
+        timer.resume()
+        ttsIdleTimer = timer
+    }
+
     private func launchTTSSidecar() {
         killProcessesByName("tts-sidecar-holler.py")
         killProcessOnPort(52946)
@@ -260,7 +296,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         process.executableURL = URL(fileURLWithPath: venvPython)
         process.arguments = [scriptPath]
         process.currentDirectoryURL = sidecarDir
-        process.standardInput = Pipe()
+        let stdinPipe = Pipe()
+        process.standardInput = stdinPipe
+        self.ttsStdinPipe = stdinPipe
 
         let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
         try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
@@ -289,10 +327,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         process.terminationHandler = { [weak self] proc in
             logger.warning("TTS sidecar exited with code \(proc.terminationStatus)")
-            guard let self, !self.isShuttingDown else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                guard !self.isShuttingDown else { return }
-                self.launchTTSSidecar()
+            guard let self, !self.isShuttingDown, !self.ttsIdleShutdown else { return }
+            DispatchQueue.main.async {
+                self.ttsRestartCount += 1
+                if self.ttsRestartCount > self.ttsMaxRestarts {
+                    logger.error("TTS sidecar crashed \(self.ttsRestartCount) times — giving up")
+                    return
+                }
+                let delay = self.ttsBackoffBase * pow(2, Double(self.ttsRestartCount - 1))
+                logger.info("TTS restart \(self.ttsRestartCount)/\(self.ttsMaxRestarts) in \(String(format: "%.0f", delay))s")
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    guard !self.isShuttingDown, !self.ttsIdleShutdown else { return }
+                    self.launchTTSSidecar()
+                }
             }
         }
 
@@ -300,12 +347,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             try process.run()
             ttsProcess = process
             logger.info("TTS sidecar PID: \(process.processIdentifier)")
+            waitForPort(52946, attempts: 30, interval: 0.5) { [weak self] in
+                logger.info("TTS sidecar healthy on port 52946")
+                self?.ttsRestartCount = 0
+            }
         } catch {
             logger.error("Failed to launch TTS sidecar: \(error)")
         }
     }
 
     private func killTTSSidecar() {
+        try? ttsStdinPipe?.fileHandleForWriting.close()
+        ttsStdinPipe = nil
         if let proc = ttsProcess, proc.isRunning {
             proc.terminationHandler = nil
             let pid = proc.processIdentifier
@@ -780,6 +833,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func quitApp() {
         isShuttingDown = true
+        ttsIdleTimer?.cancel()
         killSidecar()
         killTTSSidecar()
         killProcessesByName("tts-sidecar-holler.py")
