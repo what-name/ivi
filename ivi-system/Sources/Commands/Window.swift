@@ -208,7 +208,7 @@ extension Window {
                 throw ExitError("Cannot access \(win.appName) window. Check Accessibility permission.")
             }
 
-            setAXFrame(axWindow, origin: frame.origin, size: frame.size)
+            setAXFrame(axWindow, origin: frame.origin, size: frame.size, pid: win.pid)
             print("Tiled \(win.appName) \(region) on \(targetDisplay.tag)")
         }
     }
@@ -575,14 +575,26 @@ private func findAXWindow(app: AXUIElement, windowID: CGWindowID) -> AXUIElement
     return axWindows.first
 }
 
-// Size-Position-Size pattern (from Rectangle/yabai/Amethyst — all three do this).
-// Setting only position or only size can fail silently on some apps or across displays.
-private func setAXFrame(_ axWindow: AXUIElement, origin: CGPoint, size: CGSize) {
-    var s = size
-    var p = origin
+private func setAXFrame(_ axWindow: AXUIElement, origin: CGPoint, size: CGSize, pid: pid_t) {
+    // Disable AXEnhancedUserInterface on the APPLICATION element (not window).
+    // When enabled (by Chrome, Electron, screen readers), macOS animates AX changes
+    // which breaks timing of the multi-step S-P-S resize pattern.
+    let appElement = AXUIElementCreateApplication(pid)
+    var enhancedRef: AnyObject?
+    AXUIElementCopyAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, &enhancedRef)
+    let wasEnhanced = (enhancedRef as? Bool) == true
+    if wasEnhanced {
+        AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, false as CFBoolean)
+    }
+
+    var s = size; var p = origin
     if let sv = AXValueCreate(.cgSize, &s) { AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sv) }
     if let pv = AXValueCreate(.cgPoint, &p) { AXUIElementSetAttributeValue(axWindow, kAXPositionAttribute as CFString, pv) }
     if let sv = AXValueCreate(.cgSize, &s) { AXUIElementSetAttributeValue(axWindow, kAXSizeAttribute as CFString, sv) }
+
+    if wasEnhanced {
+        AXUIElementSetAttributeValue(appElement, "AXEnhancedUserInterface" as CFString, true as CFBoolean)
+    }
 }
 
 private func setAXPosition(_ axWindow: AXUIElement, point: CGPoint) {
