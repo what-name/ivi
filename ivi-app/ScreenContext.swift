@@ -11,6 +11,8 @@ struct ScreenCaptureResult {
     let context: String       // Full formatted output for LLM (without cursor)
     let fingerprint: String   // For change detection (app + url/title + content hash)
     let cursorContext: String? // Cursor position — sent separately, changes independently
+    let systemState: String?           // Running apps + displays
+    let systemStateFingerprint: String? // For change detection (app list + display count)
 }
 
 // MARK: - AXUIElement helpers
@@ -165,7 +167,9 @@ enum ScreenContext {
         let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
         iviSwiftLog("Screen capture: \(context.count) chars, ~\(context.count / 4) tokens, app=\(target.name) (\(String(format: "%.0f", elapsed))ms)")
 
-        return ScreenCaptureResult(context: context, fingerprint: fingerprint, cursorContext: cursorContext)
+        let (sysState, sysFp) = captureSystemState()
+        return ScreenCaptureResult(context: context, fingerprint: fingerprint, cursorContext: cursorContext,
+                                   systemState: sysState, systemStateFingerprint: sysFp)
     }
 
     // MARK: - Find target app
@@ -217,6 +221,34 @@ enum ScreenContext {
             apps.append(name)
         }
         return apps
+    }
+
+    // MARK: - System state (displays + running apps)
+
+    private static func captureSystemState() -> (state: String, fingerprint: String) {
+        var lines: [String] = []
+
+        // Displays
+        for (i, screen) in NSScreen.screens.enumerated() {
+            let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
+            let isBuiltin = CGDisplayIsBuiltin(id) != 0
+            let name = screen.localizedName
+            let w = Int(screen.frame.width)
+            let h = Int(screen.frame.height)
+            let kind = isBuiltin ? "built-in" : "external"
+            lines.append("d\(i + 1) \(name) \(kind) \(w)x\(h)")
+        }
+
+        // Running apps (user-visible only)
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.localizedName != nil && $0.localizedName != "ivi" }
+            .compactMap { $0.localizedName }
+            .sorted()
+        lines.append("Apps: \(apps.joined(separator: ", "))")
+
+        let state = lines.joined(separator: "\n")
+        let fingerprint = "\(apps.joined(separator: ","))|\(NSScreen.screens.count)"
+        return (state, fingerprint)
     }
 
     // MARK: - BFS helpers

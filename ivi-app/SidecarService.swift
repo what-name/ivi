@@ -64,7 +64,8 @@ final class SidecarService: ObservableObject {
     }
 
     func sendMessage(_ content: String, screenContext: String? = nil,
-                     screenFingerprint: String? = nil, cursorContext: String? = nil) {
+                     screenFingerprint: String? = nil, cursorContext: String? = nil,
+                     systemState: String? = nil, systemStateFingerprint: String? = nil) {
         iviLog("SEND: \(content.prefix(60))")
         if let sc = screenContext {
             iviLog("Screen context: \(sc.count) chars")
@@ -76,12 +77,14 @@ final class SidecarService: ObservableObject {
         // Fire HTTP POST on a background task — stream SSE response back to main
         currentTask = Task.detached(priority: .userInitiated) {
             await self.doHTTPSend(content, screenContext: screenContext,
-                                  screenFingerprint: screenFingerprint, cursorContext: cursorContext)
+                                  screenFingerprint: screenFingerprint, cursorContext: cursorContext,
+                                  systemState: systemState, systemStateFingerprint: systemStateFingerprint)
         }
     }
 
     private func doHTTPSend(_ content: String, screenContext: String? = nil,
-                            screenFingerprint: String? = nil, cursorContext: String? = nil) async {
+                            screenFingerprint: String? = nil, cursorContext: String? = nil,
+                            systemState: String? = nil, systemStateFingerprint: String? = nil) async {
         let url = sidecarBase.appendingPathComponent("message")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -92,6 +95,8 @@ final class SidecarService: ObservableObject {
         if let sc = screenContext { bodyDict["screenContext"] = sc }
         if let sf = screenFingerprint { bodyDict["screenFingerprint"] = sf }
         if let cc = cursorContext { bodyDict["cursorContext"] = cc }
+        if let ss = systemState { bodyDict["systemState"] = ss }
+        if let ssf = systemStateFingerprint { bodyDict["systemStateFingerprint"] = ssf }
         request.httpBody = try? JSONSerialization.data(withJSONObject: bodyDict)
 
         do {

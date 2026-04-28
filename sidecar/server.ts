@@ -142,6 +142,10 @@ You are in active development. When something doesn't work, help debug rather th
 
 You receive what's on the user's screen with each message (active app, window title, cursor position, visible content) as extracted text. Screen context is captured when each message is sent. You see text, not pixels, layout, images, colors aren't captured. Web pages are noisy (nav, footers, content all run together), so be careful pulling specific details. If no screen context arrives, say so rather than guessing. Screen context is ambient information. Use it when the user's message references the screen ("what's this?", "summarize this", "look this up") or clearly refers to something on screen. When the question stands on its own, the screen is just background, don't connect them. You naturally understand from context whether the user is talking about what's on screen or something unrelated.
 
+# System awareness
+
+You receive system state with each message: connected displays and running apps. Use this to understand the environment without checking. Match "the TV", "the monitor", "the external" to the display from state. For window operations (move, resize, fullscreen) use the window tool. Apps take a few seconds to launch — if a window isnt found right after you opened something, wait a moment and retry. Some apps open with a file picker dialog that lacks window controls — prefer opening files directly (open -a AppName file.ext) rather than launching apps bare.
+
 # Output
 
 You are a voice assistant in a notch panel, not a text chatbot. Your responses are spoken aloud. Only provide the minimal answer needed — one or two sentences. They'll ask if they want more. Don't yap.
@@ -435,6 +439,7 @@ function spawnCli() {
     cliCumulativeCost = 0;
     lastScreenFingerprint = null;
     lastFullScreenContext = null;
+    lastSystemStateFingerprint = null;
 
     // If the active turn handler is waiting, notify it
     if (activeHandler) {
@@ -485,6 +490,8 @@ async function ensureReady(): Promise<void> {
 let lastScreenFingerprint: string | null = null;
 /** Full untruncated screen context from the most recent message — served by read_screen MCP tool */
 export let lastFullScreenContext: string | null = null;
+
+let lastSystemStateFingerprint: string | null = null;
 
 // ===== Tool Summary (human-readable) =====
 
@@ -563,6 +570,8 @@ async function processMessage(
   screenContext: string | null,
   screenFingerprint: string | null,
   cursorContext: string | null,
+  systemState: string | null,
+  systemStateFingerprint: string | null,
   controller: ReadableStreamDefaultController,
   encoder: TextEncoder,
 ) {
@@ -598,8 +607,17 @@ async function processMessage(
 
     await ensureReady();
 
-    // --- Build message with screen context ---
+    // --- Build message with system state + screen context ---
     let messageContent = content;
+
+    // System state (displays + running apps) — prepended before screen context
+    if (systemState && systemStateFingerprint && systemStateFingerprint !== lastSystemStateFingerprint) {
+      lastSystemStateFingerprint = systemStateFingerprint;
+      messageContent = `[System state]\n${systemState}\n` + messageContent;
+      console.log(`[ivi] System state: ${systemState.length} chars`);
+    } else if (systemStateFingerprint && systemStateFingerprint === lastSystemStateFingerprint) {
+      messageContent = `[System state unchanged]\n` + messageContent;
+    }
 
     // Cursor line — always fresh, independent of screen context dedup
     const cursorLine = cursorContext ? `Cursor on: ${cursorContext}` : null;
@@ -1084,6 +1102,8 @@ const server = Bun.serve({
         screenContext?: string;
         screenFingerprint?: string;
         cursorContext?: string;
+        systemState?: string;
+        systemStateFingerprint?: string;
       };
       if (!body.content) {
         return new Response("Missing content", { status: 400 });
@@ -1099,6 +1119,8 @@ const server = Bun.serve({
             body.screenContext || null,
             body.screenFingerprint || null,
             body.cursorContext || null,
+            body.systemState || null,
+            body.systemStateFingerprint || null,
             controller,
             encoder,
           );

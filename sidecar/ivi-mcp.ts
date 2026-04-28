@@ -753,6 +753,69 @@ server.registerTool(
   },
 );
 
+// ----- 11. window -----
+
+server.registerTool(
+  "window",
+  {
+    description:
+      "Manage app windows across displays. List windows, move/resize/fullscreen them. Target by app name (fuzzy match) or window ID (w1, w2 from list). Apps take seconds to launch — if not found after opening, wait a moment and retry.",
+    inputSchema: {
+      action: z
+        .enum(["list", "move", "tile", "fullscreen", "resize", "focus", "minimize", "close"])
+        .describe(
+          "list=show displays+windows, move=to display or x/y, tile=snap to region (left/right/top/bottom/maximize), fullscreen=toggle, resize=set size, focus=bring front, minimize, close",
+        ),
+      target: z
+        .string()
+        .optional()
+        .describe("App name (fuzzy) or window ID like w2"),
+      display: z
+        .string()
+        .optional()
+        .describe("Target display like d1 or d2 (for move/tile)"),
+      region: z
+        .string()
+        .optional()
+        .describe("Tile region: left, right, top, bottom, maximize (for tile)"),
+      x: z
+        .number()
+        .optional()
+        .describe("X position in points (for move to specific coordinates)"),
+      y: z
+        .number()
+        .optional()
+        .describe("Y position in points (for move to specific coordinates)"),
+      width: z
+        .number()
+        .optional()
+        .describe("Width in points (for resize)"),
+      height: z
+        .number()
+        .optional()
+        .describe("Height in points (for resize)"),
+    },
+  },
+  async ({ action, target, display, region, x, y, width, height }) => {
+    const args = ["window", action];
+    if (action === "tile") {
+      if (region) args.push(region);
+      if (target) args.push(target);
+      if (display) args.push(display);
+    } else {
+      if (target) args.push(target);
+      if (action === "move") {
+        if (display) args.push(display);
+        else if (x != null && y != null) args.push(String(x), String(y));
+      }
+      if (action === "resize" && width && height) {
+        args.push(String(width), String(height));
+      }
+    }
+    return iviSystemResult(args);
+  },
+);
+
 // ===== Start =====
 
 const transport = new StdioServerTransport();
