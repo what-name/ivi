@@ -39,7 +39,11 @@ final class TTSService: ObservableObject {
         "gen.", "gov.", "sgt.", "col.", "lt.", "capt."
     ]
 
-    private init() {}
+    private init() {
+        TTSPlayer.shared.onRouteChange = { [weak self] in
+            Task { @MainActor in self?.cancel() }
+        }
+    }
 
     // MARK: - Public API
 

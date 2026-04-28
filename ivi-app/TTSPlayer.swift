@@ -5,11 +5,12 @@ private let log = Logger(subsystem: "com.cortex.ivi", category: "TTSPlayer")
 
 /// Plays streaming float32 audio from the TTS sidecar.
 /// Owns a separate AVAudioEngine from VoiceManager to avoid lifecycle coupling.
+/// Handles audio route changes (AirPods disconnect, speaker switch) by rebuilding the engine.
 final class TTSPlayer {
     static let shared = TTSPlayer()
 
-    private let engine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var playerNode = AVAudioPlayerNode()
     private let format = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: 24000,
@@ -17,15 +18,52 @@ final class TTSPlayer {
         interleaved: false
     )!
 
+    private let queue = DispatchQueue(label: "com.cortex.ivi.tts-player")
     private var isEngineRunning = false
     private(set) var isPlaying = false
+    private var configObserver: NSObjectProtocol?
+    var onRouteChange: (() -> Void)?
 
     private init() {
-        engine.attach(playerNode)
-        engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        setupEngine()
     }
 
-    func start() {
+    private func setupEngine() {
+        engine.attach(playerNode)
+        engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        observeConfigurationChange()
+    }
+
+    private func observeConfigurationChange() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            self?.rebuildEngine(reason: "audio route change")
+        }
+    }
+
+    private func rebuildEngine(reason: String) {
+        queue.sync {
+            log.info("Rebuilding audio engine: \(reason, privacy: .public)")
+            playerNode.stop()
+            engine.stop()
+            if let configObserver {
+                NotificationCenter.default.removeObserver(configObserver)
+                self.configObserver = nil
+            }
+            engine = AVAudioEngine()
+            playerNode = AVAudioPlayerNode()
+            isEngineRunning = false
+            isPlaying = false
+            setupEngine()
+        }
+        onRouteChange?()
+    }
+
+    private func ensureRunning() {
         guard !isEngineRunning else { return }
         do {
             engine.prepare()
@@ -34,6 +72,7 @@ final class TTSPlayer {
             log.info("Audio engine started")
         } catch {
             log.error("Failed to start audio engine: \(error.localizedDescription)")
+            rebuildEngine(reason: "start failed")
         }
     }
 
@@ -41,7 +80,7 @@ final class TTSPlayer {
     /// Data is little-endian float32, 24kHz mono — straight from the TTS sidecar.
     func scheduleAudio(_ data: Data) {
         guard !data.isEmpty else { return }
-        let sampleCount = data.count / 4 // 4 bytes per float32
+        let sampleCount = data.count / 4
         guard sampleCount > 0 else { return }
 
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleCount)) else {
@@ -56,13 +95,14 @@ final class TTSPlayer {
             }
         }
 
-        if !isEngineRunning { start() }
-        if !playerNode.isPlaying {
-            playerNode.play()
-            isPlaying = true
+        queue.sync {
+            ensureRunning()
+            if !playerNode.isPlaying {
+                playerNode.play()
+                isPlaying = true
+            }
+            playerNode.scheduleBuffer(buffer)
         }
-
-        playerNode.scheduleBuffer(buffer)
     }
 
     /// Schedule a buffer and get notified when it finishes playing.
@@ -83,21 +123,23 @@ final class TTSPlayer {
             }
         }
 
-        if !isEngineRunning { start() }
-        if !playerNode.isPlaying {
-            playerNode.play()
-            isPlaying = true
-        }
-
-        playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
-            completion()
+        queue.sync {
+            ensureRunning()
+            if !playerNode.isPlaying {
+                playerNode.play()
+                isPlaying = true
+            }
+            playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+                completion()
+            }
         }
     }
 
     /// Stop playback immediately — clears all scheduled buffers.
     func stop() {
-        playerNode.stop()
-        isPlaying = false
-        log.info("Playback stopped")
+        queue.sync {
+            playerNode.stop()
+            isPlaying = false
+        }
     }
 }

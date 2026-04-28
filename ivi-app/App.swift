@@ -22,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventTap: CFMachPort?
     private var sidecarProcess: Process?
     private var ttsProcess: Process?
+    private nonisolated(unsafe) var isShuttingDown = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
@@ -55,8 +56,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        isShuttingDown = true
         killSidecar()
         killTTSSidecar()
+        killProcessesByName("tts-sidecar-holler.py")
     }
 
     // MARK: - Menu Bar Icon
@@ -142,9 +145,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         process.terminationHandler = { [weak self] proc in
             logger.warning("Sidecar exited with code \(proc.terminationStatus)")
-            // Auto-restart after 3 seconds
+            guard let self, !self.isShuttingDown else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                self?.launchSidecar()
+                guard !self.isShuttingDown else { return }
+                self.launchSidecar()
             }
         }
 
@@ -236,7 +240,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - TTS Sidecar Management
 
     private func launchTTSSidecar() {
-        // Kill anything holding port 52946
+        killProcessesByName("tts-sidecar-holler.py")
         killProcessOnPort(52946)
 
         guard let sidecarDir = findSidecarDir() else { return }
@@ -256,6 +260,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         process.executableURL = URL(fileURLWithPath: venvPython)
         process.arguments = [scriptPath]
         process.currentDirectoryURL = sidecarDir
+        process.standardInput = Pipe()
 
         let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
         try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
@@ -284,8 +289,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         process.terminationHandler = { [weak self] proc in
             logger.warning("TTS sidecar exited with code \(proc.terminationStatus)")
+            guard let self, !self.isShuttingDown else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                self?.launchTTSSidecar()
+                guard !self.isShuttingDown else { return }
+                self.launchTTSSidecar()
             }
         }
 
@@ -301,9 +308,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func killTTSSidecar() {
         if let proc = ttsProcess, proc.isRunning {
             proc.terminationHandler = nil
-            proc.terminate()
-            logger.info("TTS sidecar terminated")
+            let pid = proc.processIdentifier
+            kill(pid, SIGTERM)
+            logger.info("TTS sidecar killed (PID \(pid))")
         }
+        ttsProcess = nil
     }
 
     private func killProcessOnPort(_ port: UInt16) {
@@ -325,6 +334,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
+
+    private func killProcessesByName(_ name: String) {
+        let pipe = Pipe()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        proc.arguments = ["-f", name]
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        try? proc.run()
+        proc.waitUntilExit()
+
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
+            for pidStr in output.split(separator: "\n") {
+                if let pid = Int32(pidStr), pid != ProcessInfo.processInfo.processIdentifier {
+                    kill(pid, SIGTERM)
+                    logger.info("Killed \(name) process: PID \(pid)")
+                }
+            }
         }
     }
 
@@ -749,7 +779,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quitApp() {
+        isShuttingDown = true
         killSidecar()
+        killTTSSidecar()
+        killProcessesByName("tts-sidecar-holler.py")
         NSApplication.shared.terminate(nil)
     }
 }
