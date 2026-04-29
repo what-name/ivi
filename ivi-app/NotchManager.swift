@@ -237,13 +237,13 @@ final class NotchManager: ObservableObject {
         }
 
         // Hide the window but keep the notch alive for fast re-show
-        restorePreviousApp()
         Task {
             if let notch {
                 await notch.hide()
             }
+            self.restorePreviousApp()
+            self.isTransitioning = false
         }
-        isTransitioning = false
     }
 
     /// Expand from compact back to full
@@ -265,12 +265,12 @@ final class NotchManager: ObservableObject {
     private func hideCompact() {
         guard isCompact else { return }
         isCompact = false
-        restorePreviousApp()
 
         Task {
             if let notch {
                 await notch.hide()
             }
+            self.restorePreviousApp()
         }
     }
 
@@ -295,11 +295,11 @@ final class NotchManager: ObservableObject {
         isVisible = false
         isPassive = false
 
-        restorePreviousApp()
         Task {
             if let notch {
                 await notch.hide()
             }
+            self.restorePreviousApp()
             self.isTransitioning = false
         }
     }
