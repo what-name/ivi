@@ -194,8 +194,24 @@ final class TTSService: ObservableObject {
 
     // MARK: - HTTP Streaming to TTS Sidecar
 
+    private func waitForSidecar() async -> Bool {
+        for _ in 0..<30 {
+            var req = URLRequest(url: ttsBase.appendingPathComponent("health"))
+            req.timeoutInterval = 1
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200 { return true }
+            try? await Task.sleep(for: .milliseconds(500))
+            if isCancelled { return false }
+        }
+        ttsLog("TTS sidecar did not become healthy in 15s")
+        return false
+    }
+
     @discardableResult
     private func generateAndPlay(_ text: String, continueProsody: Bool = false) async -> Bool {
+        if sentenceIndex == 1 {
+            guard await waitForSidecar() else { return false }
+        }
         let url = ttsBase.appendingPathComponent("speak")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

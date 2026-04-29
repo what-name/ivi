@@ -363,50 +363,70 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             proc.terminationHandler = nil
             let pid = proc.processIdentifier
             kill(pid, SIGTERM)
-            logger.info("TTS sidecar killed (PID \(pid))")
+            logger.info("TTS sidecar SIGTERM (PID \(pid))")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+                if kill(pid, 0) == 0 {
+                    kill(pid, SIGKILL)
+                    logger.warning("TTS sidecar SIGKILL (PID \(pid)) — didn't respond to SIGTERM")
+                }
+            }
         }
         ttsProcess = nil
     }
 
     private func killProcessOnPort(_ port: UInt16) {
-        let pipe = Pipe()
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        proc.arguments = ["-ti", ":\(port)"]
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
-            for pidStr in output.split(separator: "\n") {
-                if let pid = Int32(pidStr), pid != ProcessInfo.processInfo.processIdentifier {
-                    logger.info("Killing existing process on port \(port): PID \(pid)")
-                    kill(pid, SIGTERM)
-                }
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
+        let pids = findPids(lsofPort: port)
+        terminatePids(pids, label: "port \(port)")
     }
 
     private func killProcessesByName(_ name: String) {
+        let pids = findPids(pgrepPattern: name)
+        terminatePids(pids, label: name)
+    }
+
+    private func findPids(lsofPort: UInt16) -> [Int32] {
         let pipe = Pipe()
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        proc.arguments = ["-f", name]
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        proc.arguments = ["-ti", ":\(lsofPort)"]
         proc.standardOutput = pipe
         proc.standardError = Pipe()
         try? proc.run()
         proc.waitUntilExit()
+        return parsePids(from: pipe)
+    }
 
+    private func findPids(pgrepPattern: String) -> [Int32] {
+        let pipe = Pipe()
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        proc.arguments = ["-f", pgrepPattern]
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        try? proc.run()
+        proc.waitUntilExit()
+        return parsePids(from: pipe)
+    }
+
+    private func parsePids(from pipe: Pipe) -> [Int32] {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty {
-            for pidStr in output.split(separator: "\n") {
-                if let pid = Int32(pidStr), pid != ProcessInfo.processInfo.processIdentifier {
-                    kill(pid, SIGTERM)
-                    logger.info("Killed \(name) process: PID \(pid)")
-                }
+        guard let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !output.isEmpty else { return [] }
+        let myPid = ProcessInfo.processInfo.processIdentifier
+        return output.split(separator: "\n").compactMap { Int32($0) }.filter { $0 != myPid }
+    }
+
+    private func terminatePids(_ pids: [Int32], label: String) {
+        guard !pids.isEmpty else { return }
+        for pid in pids {
+            kill(pid, SIGTERM)
+            logger.info("SIGTERM → \(label) PID \(pid)")
+        }
+        Thread.sleep(forTimeInterval: 0.5)
+        for pid in pids {
+            if kill(pid, 0) == 0 {
+                kill(pid, SIGKILL)
+                logger.warning("SIGKILL → \(label) PID \(pid) (didn't respond to SIGTERM)")
             }
         }
     }
