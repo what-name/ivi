@@ -80,7 +80,14 @@ final class VoiceManager: ObservableObject {
             object: engine,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.invalidateEngine(reason: "configuration change") }
+            Task { @MainActor in
+                guard let self else { return }
+                if self.engineStartTask != nil {
+                    voiceLog("Config change during engine startup — deferring to startTask completion")
+                    return
+                }
+                self.invalidateEngine(reason: "configuration change")
+            }
         }
     }
 
@@ -89,13 +96,14 @@ final class VoiceManager: ObservableObject {
         voiceLog("Invalidating engine: \(reason)")
         engineStartTask?.cancel()
         engineStartTask = nil
-        if let engine = audioEngine {
-            if engine.isRunning { engine.stop() }
-            engine.inputNode.removeTap(onBus: 0)
-        }
         if let configObserver {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil
+        }
+        if let engine = audioEngine {
+            if engine.isRunning { engine.stop() }
+            if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
+            engine.reset()
         }
         audioEngine = nil
         tapInstalled = false
@@ -231,10 +239,12 @@ final class VoiceManager: ObservableObject {
                 return
             }
 
+            guard !Task.isCancelled else { return }
+
             do {
                 try engine.start()
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, !Task.isCancelled else { return }
                     self.isRecording = true
                     NotchState.shared.isRecording = true
                     voiceLog("Engine running — isRecording=true")
@@ -264,6 +274,7 @@ final class VoiceManager: ObservableObject {
         }
 
         isRecording = false
+        NotchState.shared.isRecording = false
         bufferLock.lock()
         audioBuffers = []
         bufferLock.unlock()
@@ -274,17 +285,21 @@ final class VoiceManager: ObservableObject {
 
     /// Stop recording, transcribe, return text. Returns nil if no speech detected.
     func stopAndTranscribe() async -> String? {
-        guard isRecording else {
-            voiceLog("stopAndTranscribe — not recording, returning nil")
-            return nil
+        if let task = engineStartTask {
+            await task.value
+            engineStartTask = nil
         }
 
-        await engineStartTask?.value
-        engineStartTask = nil
+        guard isRecording else {
+            voiceLog("stopAndTranscribe — not recording, returning nil")
+            NotchState.shared.isRecording = false
+            return nil
+        }
 
         guard let engine = audioEngine else {
             voiceLog("stopAndTranscribe — engine nil, returning nil")
             isRecording = false
+            NotchState.shared.isRecording = false
             return nil
         }
 
@@ -295,6 +310,7 @@ final class VoiceManager: ObservableObject {
         }
 
         isRecording = false
+        NotchState.shared.isRecording = false
         audioLevel = 0
         audioPeak = 0
 
