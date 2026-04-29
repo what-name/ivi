@@ -157,6 +157,8 @@ final class VoiceManager: ObservableObject {
             isVoiceLoading = true
             return false
         }
+        AppDelegate.shared?.ensureTTSSidecarRunning()
+
         if isRecording {
             voiceLog("startRecording — isRecording stuck true, force-resetting")
             invalidateEngine(reason: "isRecording stuck true")
