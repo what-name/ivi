@@ -118,10 +118,11 @@ struct NotchExpandedView: View {
 /// stored. Drives cross-fade transitions between input field, thinking eyes,
 /// and voice-recording eyes.
 private enum PillContentMode: Equatable {
-    case idle       // text field, "Ask anything…"
-    case thinking   // mascot in alive thought-arc, cyan tint
-    case tool       // mascot in aliveBusy, amber tint — active tool call mid-turn
-    case recording  // mascot in aliveListening + amp-reactive voice overlay
+    case idle          // text field, "Ask anything…"
+    case thinking      // mascot in alive thought-arc, cyan tint
+    case tool          // mascot in aliveBusy, amber tint — active tool call mid-turn
+    case recording     // mascot in aliveListening + amp-reactive voice overlay
+    case voiceLoading  // mascot in alertPulse, orange — models not ready
 }
 
 private struct InputCard: View {
@@ -174,6 +175,7 @@ private struct InputCard: View {
     private var currentMode: PillContentMode {
         if state.isRecording { return .recording }
         if voice.isTranscribing { return .thinking }
+        if voice.isVoiceLoading { return .voiceLoading }
         guard state.isStreaming else { return .idle }
         if state.activeTool != nil { return .tool }
         return .thinking
@@ -205,6 +207,7 @@ private struct InputCard: View {
             let auroraGlowStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .thinking }
             let toolStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .tool }
             let recStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .recording }
+            let voiceLoadStrength = groupStrength(mode: mode, previous: previousMode, blend: blend) { $0 == .voiceLoading }
 
             pillContent(blend: blend, mode: mode)
                 .frame(maxWidth: .infinity, minHeight: 22)
@@ -226,6 +229,9 @@ private struct InputCard: View {
                         if recStrength > 0.001 {
                             innerRedWash(strength: recStrength)
                         }
+                        if voiceLoadStrength > 0.001 {
+                            innerToolGlow(color: ARC.orange).opacity(voiceLoadStrength * 0.6)
+                        }
                     }
                 )
                 .overlay(
@@ -238,6 +244,9 @@ private struct InputCard: View {
                         }
                         if recStrength > 0.001 {
                             recordingBorder.opacity(recStrength)
+                        }
+                        if voiceLoadStrength > 0.001 {
+                            toolBorder(color: ARC.orange).opacity(voiceLoadStrength)
                         }
                     }
                 )
@@ -273,8 +282,10 @@ private struct InputCard: View {
         // flip to/from recording are user-intended and should feel instant.
         let isStructural = displayedMode == .idle
             || displayedMode == .recording
+            || displayedMode == .voiceLoading
             || newMode == .idle
             || newMode == .recording
+            || newMode == .voiceLoading
 
         if isStructural {
             displayedMode = newMode
@@ -407,6 +418,8 @@ private struct InputCard: View {
                 color: ARC.red
             )
             return (.aliveListening, ARC.cream, v)
+        case .voiceLoading:
+            return (.alertPulse, ARC.orange, nil)
         }
     }
 

@@ -691,13 +691,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let commit = DispatchWorkItem { [weak self] in
             guard let self, self.controlDownTime != nil else { return }
             logger.info("Committing to voice recording after \(Int(Self.minimumKeyTime * 1000))ms hold")
-            self.isVoiceRecording = true
-            // Interrupt any in-flight response — voice replaces it.
             SidecarService.shared.interrupt()
             TTSService.shared.cancel()
             NotchState.shared.clearStreaming()
-            VoiceManager.shared.startRecording()
-            NotchState.shared.isRecording = true
+            let started = VoiceManager.shared.startRecording()
+            if started {
+                self.isVoiceRecording = true
+            }
             self.recordingCommitWorkItem = nil
         }
         recordingCommitWorkItem = commit
@@ -712,6 +712,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // started — this was a tap, and we fall through to `toggle()`.
         recordingCommitWorkItem?.cancel()
         recordingCommitWorkItem = nil
+        VoiceManager.shared.isVoiceLoading = false
 
         if isVoiceRecording {
             // Past the commit threshold — we're actually recording. Transcribe.

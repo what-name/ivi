@@ -1,8 +1,18 @@
 import AVFoundation
 import FluidAudio
-import os
 
-private let log = Logger(subsystem: "com.cortex.ivi", category: "Voice")
+private func voiceLog(_ message: String) {
+    let df = DateFormatter()
+    df.dateFormat = "HH:mm:ss.SSS"
+    let line = "[Voice \(df.string(from: Date()))] \(message)\n"
+    guard let data = line.data(using: .utf8) else { return }
+    let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
+    let logFile = logDir.appendingPathComponent("swift.log")
+    if let fp = fopen(logFile.path, "a") {
+        fwrite((data as NSData).bytes, 1, data.count, fp)
+        fclose(fp)
+    }
+}
 
 /// Push-to-talk voice input using FluidAudio (Parakeet TDT CoreML on ANE).
 /// Hold Control to record, release to transcribe and send.
@@ -13,6 +23,7 @@ final class VoiceManager: ObservableObject {
     @Published var isModelLoaded = false
     @Published var isRecording = false
     @Published var isTranscribing = false
+    @Published var isVoiceLoading = false
 
     /// Live mic amplitude during recording (0...1 after scaling). Smoothed RMS.
     /// Drives the DashMascot pulse.
@@ -30,6 +41,7 @@ final class VoiceManager: ObservableObject {
     /// Off-main task that calls `engine.start()` — cancellable so a fast release
     /// after commit doesn't leave the engine running after cancel/stop fired.
     private var engineStartTask: Task<Void, Never>?
+    private let bufferLock = NSLock()
     private var audioBuffers: [AVAudioPCMBuffer] = []
 
     private init() {}
@@ -48,7 +60,7 @@ final class VoiceManager: ObservableObject {
         let engine = AVAudioEngine()
         audioEngine = engine
         observeConfigurationChange(on: engine)
-        log.info("AVAudioEngine allocated")
+        voiceLog("AVAudioEngine allocated")
     }
 
     // MARK: - Engine invalidation (sleep/wake, device swap, route change)
@@ -74,12 +86,11 @@ final class VoiceManager: ObservableObject {
 
     /// Tear the engine down. Next `startRecording` lazily rebuilds it.
     private func invalidateEngine(reason: String) {
-        log.info("Invalidating AVAudioEngine: \(reason, privacy: .public)")
+        voiceLog("Invalidating engine: \(reason)")
         engineStartTask?.cancel()
         engineStartTask = nil
         if let engine = audioEngine {
             if engine.isRunning { engine.stop() }
-            // Best-effort tap removal. removeTap is a no-op if none is installed.
             engine.inputNode.removeTap(onBus: 0)
         }
         if let configObserver {
@@ -89,7 +100,10 @@ final class VoiceManager: ObservableObject {
         audioEngine = nil
         tapInstalled = false
         isRecording = false
+        NotchState.shared.isRecording = false
+        bufferLock.lock()
         audioBuffers = []
+        bufferLock.unlock()
         audioLevel = 0
         audioPeak = 0
     }
@@ -100,69 +114,83 @@ final class VoiceManager: ObservableObject {
     /// First run downloads ~800MB, subsequent loads are fast (~170ms warm).
     func loadModels() {
         guard !isModelLoaded else { return }
-        log.info("Loading Parakeet models...")
+        let start = CFAbsoluteTimeGetCurrent()
+        voiceLog("Loading Parakeet models...")
 
         Task.detached(priority: .userInitiated) {
             do {
                 let models = try await AsrModels.downloadAndLoad()
+                let dlMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
                 let manager = AsrManager(config: .default)
                 try await manager.initialize(models: models)
+                let totalMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
 
                 await MainActor.run {
                     self.models = models
                     self.asrManager = manager
                     self.isModelLoaded = true
-                    log.info("Parakeet models loaded")
+                    self.isVoiceLoading = false
+                    voiceLog("Parakeet models loaded in \(totalMs)ms (download+compile: \(dlMs)ms)")
                 }
             } catch {
-                log.error("Failed to load models: \(error.localizedDescription)")
+                let elapsed = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                voiceLog("FATAL: Model load failed after \(elapsed)ms — \(error.localizedDescription). Recording will not work until restart.")
             }
         }
     }
 
     // MARK: - Recording
 
-    func startRecording() {
-        guard isModelLoaded, !isRecording else { return }
+    /// Returns true if recording actually started, false if blocked.
+    @discardableResult
+    func startRecording() -> Bool {
+        if !isModelLoaded {
+            voiceLog("startRecording BLOCKED — models not loaded")
+            isVoiceLoading = true
+            return false
+        }
+        if isRecording {
+            voiceLog("startRecording — isRecording stuck true, force-resetting")
+            invalidateEngine(reason: "isRecording stuck true")
+        }
 
-        // Fallback if warmUp wasn't called — construct on the fly.
         if audioEngine == nil {
             let engine = AVAudioEngine()
             audioEngine = engine
             observeConfigurationChange(on: engine)
+            voiceLog("AVAudioEngine constructed on-demand")
         }
-        guard let engine = audioEngine else { return }
+        guard let engine = audioEngine else {
+            voiceLog("startRecording FAILED — audioEngine nil after construction")
+            return false
+        }
 
+        bufferLock.lock()
         audioBuffers = []
+        bufferLock.unlock()
         audioLevel = 0
         audioPeak = 0
 
         let inputNode = engine.inputNode
-        // Read format fresh every time — sample rate can change under us
-        // (AirPods connect, external interface swap) even without the config-
-        // change notification firing in time for the next press.
         let format = inputNode.outputFormat(forBus: 0)
 
-        // Defensive: clear any lingering tap before installing. removeTap is a
-        // safe no-op when no tap is installed. Catches state desync gaps the
-        // config-change observer might miss (race between notification and
-        // user pressing the hotkey).
+        if format.channelCount == 0 || format.sampleRate == 0 {
+            voiceLog("startRecording FAILED — degenerate format: \(format.channelCount)ch \(format.sampleRate)Hz. Rebuilding engine.")
+            invalidateEngine(reason: "degenerate format \(format.channelCount)ch \(format.sampleRate)Hz")
+            return false
+        }
+
         inputNode.removeTap(onBus: 0)
         tapInstalled = false
 
-        // installTap throws NSException on invalid state (tap already installed,
-        // bad format, engine in unrecoverable state). Swift can't catch
-        // NSException natively, so without this shim the app dies with SIGABRT.
-        // With it, we rebuild the engine and let the user retry.
         var installError: NSError?
         let installed = ObjCExceptionTry({
             inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
                 guard let self else { return }
+                self.bufferLock.lock()
                 self.audioBuffers.append(buffer)
+                self.bufferLock.unlock()
 
-                // Perceptual amplitude curve — human hearing is logarithmic,
-                // so linear scaling wastes the visible range on quiet speech.
-                // pow(x, 0.45) stretches quiet end, compresses loud end.
                 let rms = Self.rmsStatic(buffer)
                 let peak = Self.peakStatic(buffer)
                 let scaledLevel = min(1.0, Float(pow(Double(rms), 0.45)) * 2.0)
@@ -180,39 +208,46 @@ final class VoiceManager: ObservableObject {
 
         if !installed {
             let reason = installError?.localizedDescription ?? "unknown"
-            log.error("installTap threw NSException: \(reason, privacy: .public) — rebuilding engine")
+            voiceLog("installTap NSException: \(reason) — rebuilding engine")
             invalidateEngine(reason: "installTap NSException: \(reason)")
-            return
+            return false
         }
 
         tapInstalled = true
-        isRecording = true
+        voiceLog("Tap installed — \(format.channelCount)ch \(Int(format.sampleRate))Hz, starting engine...")
 
-        // engine.start() can block 50–150ms on cold hardware / first run;
-        // move it off the main thread so the notch animation is not starved.
         engineStartTask = Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                // prepare() must be called after installTap — it preallocates
-                // resources for the graph as currently configured. Skipping
-                // this causes start() to fail on the first real recording.
+            var prepareError: NSError?
+            let prepared = ObjCExceptionTry({
                 engine.prepare()
+            }, &prepareError)
+
+            if !prepared {
+                let reason = prepareError?.localizedDescription ?? "unknown"
+                await MainActor.run { [weak self] in
+                    voiceLog("engine.prepare() NSException: \(reason) — invalidating")
+                    self?.invalidateEngine(reason: "prepare NSException: \(reason)")
+                }
+                return
+            }
+
+            do {
                 try engine.start()
-                await MainActor.run {
-                    log.info("Recording engine started")
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isRecording = true
+                    NotchState.shared.isRecording = true
+                    voiceLog("Engine running — isRecording=true")
                 }
             } catch {
                 let message = error.localizedDescription
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    log.error("Failed to start recording: \(message, privacy: .public)")
-                    if self.tapInstalled {
-                        inputNode.removeTap(onBus: 0)
-                        self.tapInstalled = false
-                    }
-                    self.isRecording = false
+                    voiceLog("engine.start() failed: \(message) — invalidating")
+                    self?.invalidateEngine(reason: "start failed: \(message)")
                 }
             }
         }
+        return true
     }
 
     /// Cancel recording without transcribing (e.g., user started Ctrl+key combo).
@@ -226,91 +261,88 @@ final class VoiceManager: ObservableObject {
                 engine.inputNode.removeTap(onBus: 0)
                 tapInstalled = false
             }
-            // Don't re-prepare here — prepare() with no tap installed is what
-            // put the engine into the -10867 state. Let the next startRecording
-            // install its tap, then prepare() inside the Task before start().
         }
 
         isRecording = false
+        bufferLock.lock()
         audioBuffers = []
+        bufferLock.unlock()
         audioLevel = 0
         audioPeak = 0
-        log.info("Recording cancelled")
+        voiceLog("Recording cancelled")
     }
 
     /// Stop recording, transcribe, return text. Returns nil if no speech detected.
     func stopAndTranscribe() async -> String? {
-        guard isRecording else { return nil }
+        guard isRecording else {
+            voiceLog("stopAndTranscribe — not recording, returning nil")
+            return nil
+        }
 
-        // If engine.start() is still in flight (user released within 50-150ms
-        // of commit on a cold start), wait for it so we don't race the stop.
         await engineStartTask?.value
         engineStartTask = nil
 
         guard let engine = audioEngine else {
+            voiceLog("stopAndTranscribe — engine nil, returning nil")
             isRecording = false
             return nil
         }
 
-        // Stop capture but keep the engine alive for next use.
         if engine.isRunning { engine.stop() }
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
-        // Skip re-prepare here — next startRecording will install a tap and
-        // prepare() inside its Task just before start().
 
         isRecording = false
         audioLevel = 0
         audioPeak = 0
-        log.info("Recording stopped, \(self.audioBuffers.count) buffers captured")
 
-        // TODO: play stop sound
+        bufferLock.lock()
+        let capturedBuffers = audioBuffers
+        audioBuffers = []
+        bufferLock.unlock()
 
-        guard let asr = asrManager, !audioBuffers.isEmpty else { return nil }
+        voiceLog("Recording stopped — \(capturedBuffers.count) buffers captured")
 
-        // Merge buffers into one
-        guard let merged = mergeBuffers(audioBuffers) else {
-            log.error("Failed to merge audio buffers")
+        guard let asr = asrManager, !capturedBuffers.isEmpty else {
+            if asrManager == nil { voiceLog("stopAndTranscribe — asrManager nil") }
+            if capturedBuffers.isEmpty { voiceLog("stopAndTranscribe — 0 buffers, nothing to transcribe") }
             return nil
         }
-        audioBuffers = []
+
+        guard let merged = mergeBuffers(capturedBuffers) else {
+            voiceLog("stopAndTranscribe — buffer merge failed")
+            return nil
+        }
 
         let duration = Float(merged.frameLength) / Float(merged.format.sampleRate)
         let rms = rmsLevel(merged)
-        log.info("Audio: \(String(format: "%.2f", duration))s, RMS: \(String(format: "%.4f", rms))")
+        voiceLog("Audio: \(String(format: "%.2f", duration))s, RMS: \(String(format: "%.4f", rms))")
 
-        // Parakeet requires ≥1s of audio. Pad short recordings with silence.
         let audioToTranscribe: AVAudioPCMBuffer
         if duration < 1.0 {
-            log.info("Padding audio from \(String(format: "%.2f", duration))s to 1.0s")
+            voiceLog("Padding audio from \(String(format: "%.2f", duration))s to 1.0s")
             audioToTranscribe = padToMinimumDuration(merged, minSeconds: 1.0) ?? merged
         } else {
             audioToTranscribe = merged
         }
 
-        // Transcribe
         isTranscribing = true
         let startTime = CFAbsoluteTimeGetCurrent()
 
         do {
             let result = try await asr.transcribe(audioToTranscribe, source: .microphone)
             let elapsed = (CFAbsoluteTimeGetCurrent() - startTime) * 1000
-            // NOTE: isTranscribing intentionally left true here — App.swift
-            // clears it *after* submit() fires so currentMode stays continuous
-            // (.thinking) through the handoff. If called from a path that
-            // doesn't set isTranscribing, the caller owns the lifecycle.
 
             var text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            log.info("Transcribed in \(Int(elapsed))ms: \(text.prefix(80))")
+            voiceLog("Transcribed in \(Int(elapsed))ms: \(text.prefix(80))")
 
-            // Normalize "Ivy"/"ivy"/"IVY" → "ivi" (STT misrecognizes the name)
             text = Self.normalizeIviName(text)
 
             return text.isEmpty ? nil : text
         } catch {
-            log.error("Transcription failed: \(error.localizedDescription)")
+            voiceLog("Transcription FAILED: \(error.localizedDescription)")
             isTranscribing = false
             return nil
         }

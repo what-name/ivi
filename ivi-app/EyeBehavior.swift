@@ -392,4 +392,23 @@ extension EyeBehavior {
         // we don't need a big base offset.
         perBarPhaseOffsetSec: 0.14
     )
+
+    /// Fast double-blink pulse for "voice not ready." 1.2s loop:
+    /// two quick blinks with a brief pause, then repeat. Reads as
+    /// "trying to wake up" — distinct from the slow listening nod.
+    static let alertPulse: EyeBehavior = EyeBehavior(
+        duration: 1.2,
+        keyframes: [
+            EyeKeyframe(phase: 0.000, scaleY: 1.0, opacity: 0.90),
+            // First blink
+            EyeKeyframe(phase: 0.080, scaleY: 0.10, opacity: 1.0),
+            EyeKeyframe(phase: 0.170, scaleY: 1.0, opacity: 0.90),
+            // Second blink
+            EyeKeyframe(phase: 0.250, scaleY: 0.10, opacity: 1.0),
+            EyeKeyframe(phase: 0.340, scaleY: 1.0, opacity: 0.90),
+            // Hold — breathing room before next loop
+            EyeKeyframe(phase: 1.000, scaleY: 1.0, opacity: 0.70),
+        ],
+        perBarPhaseOffsetSec: 0.06
+    )
 }
