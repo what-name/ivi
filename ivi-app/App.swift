@@ -21,8 +21,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var eventTap: CFMachPort?
     private var sidecarProcess: Process?
-    private var ttsProcess: Process?
-    private var ttsStdinPipe: Pipe?
     private nonisolated(unsafe) var isShuttingDown = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -57,10 +55,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
-        ttsIdleTimer?.cancel()
         killSidecar()
-        killTTSSidecar()
-        killProcessesByName("tts-sidecar-holler.py")
     }
 
     // MARK: - Menu Bar Icon
@@ -235,199 +230,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             proc.terminationHandler = nil // Don't auto-restart on quit
             proc.terminate()
             logger.info("Sidecar terminated")
-        }
-    }
-
-    // MARK: - TTS Sidecar Management
-
-    private var ttsIdleTimer: DispatchSourceTimer?
-    private nonisolated(unsafe) var ttsIdleShutdown = false
-    private let ttsIdleTimeout: TimeInterval = 300
-    private var ttsRestartCount = 0
-    private let ttsMaxRestarts = 5
-    private let ttsBackoffBase: TimeInterval = 3
-
-    func ensureTTSSidecarRunning() {
-        resetTTSIdleTimer()
-        ttsIdleShutdown = false
-        ttsRestartCount = 0
-        guard ttsProcess == nil || ttsProcess?.isRunning != true else { return }
-        launchTTSSidecar()
-    }
-
-    func notifyTTSActivity() {
-        resetTTSIdleTimer()
-    }
-
-    private func resetTTSIdleTimer() {
-        ttsIdleTimer?.cancel()
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + ttsIdleTimeout)
-        timer.setEventHandler { [weak self] in
-            guard let self, !self.isShuttingDown else { return }
-            guard self.ttsProcess?.isRunning == true else { return }
-            logger.info("TTS sidecar idle for \(Int(self.ttsIdleTimeout))s — shutting down to free RAM")
-            self.ttsIdleShutdown = true
-            self.killTTSSidecar()
-            self.killProcessesByName("tts-sidecar-holler.py")
-        }
-        timer.resume()
-        ttsIdleTimer = timer
-    }
-
-    private func launchTTSSidecar() {
-        killProcessesByName("tts-sidecar-holler.py")
-        killProcessOnPort(52946)
-
-        guard let sidecarDir = findSidecarDir() else { return }
-
-        let venvPython = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Desktop/Files/AI/ivi/audio-test/.venv-tts-bench/bin/python3").path
-        let scriptPath = sidecarDir.appendingPathComponent("tts-sidecar-holler.py").path
-
-        guard FileManager.default.fileExists(atPath: venvPython) else {
-            logger.warning("TTS venv not found at \(venvPython) — TTS disabled")
-            return
-        }
-
-        logger.info("Launching TTS sidecar: \(venvPython) \(scriptPath)")
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: venvPython)
-        process.arguments = [scriptPath]
-        process.currentDirectoryURL = sidecarDir
-        let stdinPipe = Pipe()
-        process.standardInput = stdinPipe
-        self.ttsStdinPipe = stdinPipe
-
-        let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
-        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-        let logFile = logDir.appendingPathComponent("tts-sidecar.log")
-        if !FileManager.default.fileExists(atPath: logFile.path) {
-            FileManager.default.createFile(atPath: logFile.path, contents: nil)
-        }
-        let handle = try? FileHandle(forWritingTo: logFile)
-        handle?.seekToEndOfFile()
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        pipe.fileHandleForReading.readabilityHandler = { fh in
-            let data = fh.availableData
-            if !data.isEmpty {
-                handle?.write(data)
-                if let text = String(data: data, encoding: .utf8) {
-                    for line in text.split(separator: "\n") {
-                        logger.info("tts: \(line)")
-                    }
-                }
-            }
-        }
-
-        process.terminationHandler = { [weak self] proc in
-            logger.warning("TTS sidecar exited with code \(proc.terminationStatus)")
-            guard let self, !self.isShuttingDown, !self.ttsIdleShutdown else { return }
-            DispatchQueue.main.async {
-                self.ttsRestartCount += 1
-                if self.ttsRestartCount > self.ttsMaxRestarts {
-                    logger.error("TTS sidecar crashed \(self.ttsRestartCount) times — giving up")
-                    return
-                }
-                let delay = self.ttsBackoffBase * pow(2, Double(self.ttsRestartCount - 1))
-                logger.info("TTS restart \(self.ttsRestartCount)/\(self.ttsMaxRestarts) in \(String(format: "%.0f", delay))s")
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    guard !self.isShuttingDown, !self.ttsIdleShutdown else { return }
-                    self.launchTTSSidecar()
-                }
-            }
-        }
-
-        do {
-            try process.run()
-            ttsProcess = process
-            logger.info("TTS sidecar PID: \(process.processIdentifier)")
-            waitForPort(52946, attempts: 30, interval: 0.5) { [weak self] in
-                logger.info("TTS sidecar healthy on port 52946")
-                self?.ttsRestartCount = 0
-            }
-        } catch {
-            logger.error("Failed to launch TTS sidecar: \(error)")
-        }
-    }
-
-    private func killTTSSidecar() {
-        try? ttsStdinPipe?.fileHandleForWriting.close()
-        ttsStdinPipe = nil
-        if let proc = ttsProcess, proc.isRunning {
-            proc.terminationHandler = nil
-            let pid = proc.processIdentifier
-            kill(pid, SIGTERM)
-            logger.info("TTS sidecar SIGTERM (PID \(pid))")
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-                if kill(pid, 0) == 0 {
-                    kill(pid, SIGKILL)
-                    logger.warning("TTS sidecar SIGKILL (PID \(pid)) — didn't respond to SIGTERM")
-                }
-            }
-        }
-        ttsProcess = nil
-    }
-
-    private func killProcessOnPort(_ port: UInt16) {
-        let pids = findPids(lsofPort: port)
-        terminatePids(pids, label: "port \(port)")
-    }
-
-    private func killProcessesByName(_ name: String) {
-        let pids = findPids(pgrepPattern: name)
-        terminatePids(pids, label: name)
-    }
-
-    private func findPids(lsofPort: UInt16) -> [Int32] {
-        let pipe = Pipe()
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        proc.arguments = ["-ti", ":\(lsofPort)"]
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
-        return parsePids(from: pipe)
-    }
-
-    private func findPids(pgrepPattern: String) -> [Int32] {
-        let pipe = Pipe()
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        proc.arguments = ["-f", pgrepPattern]
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
-        return parsePids(from: pipe)
-    }
-
-    private func parsePids(from pipe: Pipe) -> [Int32] {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !output.isEmpty else { return [] }
-        let myPid = ProcessInfo.processInfo.processIdentifier
-        return output.split(separator: "\n").compactMap { Int32($0) }.filter { $0 != myPid }
-    }
-
-    private func terminatePids(_ pids: [Int32], label: String) {
-        guard !pids.isEmpty else { return }
-        for pid in pids {
-            kill(pid, SIGTERM)
-            logger.info("SIGTERM → \(label) PID \(pid)")
-        }
-        Thread.sleep(forTimeInterval: 0.5)
-        for pid in pids {
-            if kill(pid, 0) == 0 {
-                kill(pid, SIGKILL)
-                logger.warning("SIGKILL → \(label) PID \(pid) (didn't respond to SIGTERM)")
-            }
         }
     }
 
@@ -704,6 +506,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         controlDownTime = Date()
         NotchState.shared.startScreenCapture()
         NotchManager.shared.showPassive()
+        TTSService.shared.preload()
 
         // Schedule a commit: if still held at +minimumKeyTime, start the mic
         // and flip the recording UI. Cancelled on keyUp if the user releases
@@ -854,10 +657,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func quitApp() {
         isShuttingDown = true
-        ttsIdleTimer?.cancel()
         killSidecar()
-        killTTSSidecar()
-        killProcessesByName("tts-sidecar-holler.py")
         NSApplication.shared.terminate(nil)
     }
 }

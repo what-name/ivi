@@ -9,6 +9,8 @@ packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
+  Holler:
+    path: ./holler
 targets:
   ivi:
     type: application
@@ -37,6 +39,8 @@ targets:
         CLANG_ENABLE_OBJC_ARC: "YES"
     dependencies:
       - package: FluidAudio
+      - package: Holler
+        product: HollerKit
     preBuildScripts:
       - name: Bundle Bun Runtime
         script: '"${PROJECT_DIR}/scripts/bundle-bun.sh"'

@@ -157,7 +157,7 @@ final class VoiceManager: ObservableObject {
             isVoiceLoading = true
             return false
         }
-        AppDelegate.shared?.ensureTTSSidecarRunning()
+        TTSService.shared.preload()
 
         if isRecording {
             voiceLog("startRecording — isRecording stuck true, force-resetting")
