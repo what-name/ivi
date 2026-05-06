@@ -296,11 +296,25 @@ function ensureSessionSymlink(): void {
   }
 }
 
+function hasClaudeOAuth(): boolean {
+  try {
+    const raw = readFileSync(`${homedir()}/.claude.json`, "utf-8");
+    const data = JSON.parse(raw);
+    return !!data.oauthAccount;
+  } catch {
+    return false;
+  }
+}
+
 function spawnCli() {
   if (cli) return;
 
   ensureSessionSymlink();
-  console.log("[ivi] Spawning cli.js...");
+
+  const useProxy = !hasClaudeOAuth();
+  console.log(
+    `[ivi] Auth: ${useProxy ? "no Claude subscription — using proxy" : "OAuth detected — using user subscription"}`,
+  );
 
   const systemPrompt = buildSystemPrompt();
   const settingsJson = JSON.stringify({
@@ -371,12 +385,18 @@ function spawnCli() {
       cwd: `${process.env.HOME}/.ivi`,
       env: {
         ...process.env,
-        HOME: process.env.HOME, // explicit for clarity
-        // Env vars for Bash tool fallbacks (MCP tools handle most of this now)
+        HOME: process.env.HOME,
         IVI_PROXY_URL,
         IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
         SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
         SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || "",
+        // If no Claude subscription, route LLM calls through our proxy
+        ...(useProxy
+          ? {
+              ANTHROPIC_BASE_URL: IVI_PROXY_URL,
+              ANTHROPIC_API_KEY: process.env.IVI_PROXY_SECRET || "ivi-proxy",
+            }
+          : {}),
       },
       stdio: ["pipe", "pipe", "pipe"],
     },

@@ -25,8 +25,8 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         MACOSX_DEPLOYMENT_TARGET: "15.0"
-        CODE_SIGN_IDENTITY: "Apple Development"
-        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        CODE_SIGN_STYLE: Manual
         DEVELOPMENT_TEAM: "XXXXXXXXXX"
         # Prevent Xcode 16 from injecting __preview.dylib into the Debug build —
         # without it, `open ivi.app` crashes on dyld because the dylib only exists
@@ -37,6 +37,10 @@ targets:
         # those throws become SIGABRT and kill the app.
         SWIFT_OBJC_BRIDGING_HEADER: ivi-app/ivi-Bridging-Header.h
         CLANG_ENABLE_OBJC_ARC: "YES"
+        ENABLE_HARDENED_RUNTIME: "YES"
+      configs:
+        Release:
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
     dependencies:
       - package: FluidAudio
       - package: Holler
@@ -47,3 +51,7 @@ targets:
         shell: /bin/bash
     entitlements:
       path: ivi-app/ivi.entitlements
+      properties:
+        com.apple.security.cs.allow-unsigned-executable-memory: true
+        com.apple.security.cs.disable-library-validation: true
+        com.apple.security.device.audio-input: true
