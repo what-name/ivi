@@ -3,6 +3,23 @@ import os
 
 private let log = Logger(subsystem: "com.cortex.ivi", category: "TTSPlayer")
 
+private let playerLogDateFormatter: DateFormatter = {
+    let df = DateFormatter()
+    df.dateFormat = "HH:mm:ss.SSS"
+    return df
+}()
+
+private func playerLog(_ message: String) {
+    let line = "[Player \(playerLogDateFormatter.string(from: Date()))] \(message)\n"
+    guard let data = line.data(using: .utf8) else { return }
+    let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
+    let logFile = logDir.appendingPathComponent("swift.log")
+    if let fp = fopen(logFile.path, "a") {
+        fwrite((data as NSData).bytes, 1, data.count, fp)
+        fclose(fp)
+    }
+}
+
 /// Plays streaming float32 audio from the TTS sidecar.
 /// Owns a separate AVAudioEngine from VoiceManager to avoid lifecycle coupling.
 /// Handles audio route changes (AirPods disconnect, speaker switch) by rebuilding the engine.
@@ -22,6 +39,8 @@ final class TTSPlayer {
     private var isEngineRunning = false
     private(set) var isPlaying = false
     private var configObserver: NSObjectProtocol?
+    private var scheduledSamples: Int = 0
+    private var scheduleCount: Int = 0
     var onRouteChange: (() -> Void)?
 
     private init() {
@@ -69,9 +88,9 @@ final class TTSPlayer {
             engine.prepare()
             try engine.start()
             isEngineRunning = true
-            log.info("Audio engine started")
+            playerLog("engine started")
         } catch {
-            log.error("Failed to start audio engine: \(error.localizedDescription)")
+            playerLog("engine start FAILED: \(error.localizedDescription)")
             rebuildEngine(reason: "start failed")
         }
     }
@@ -96,11 +115,15 @@ final class TTSPlayer {
         }
 
         queue.sync {
+            let wasCold = !isEngineRunning
             ensureRunning()
             if !playerNode.isPlaying {
                 playerNode.play()
                 isPlaying = true
+                playerLog("playback started (engine was \(wasCold ? "cold" : "warm"))")
             }
+            scheduleCount += 1
+            scheduledSamples += sampleCount
             playerNode.scheduleBuffer(buffer)
         }
     }
@@ -138,8 +161,14 @@ final class TTSPlayer {
     /// Stop playback immediately — clears all scheduled buffers.
     func stop() {
         queue.sync {
+            let totalMs = scheduledSamples > 0 ? Int(Double(scheduledSamples) / 24.0) : 0
+            if scheduleCount > 0 {
+                playerLog("stopped — \(scheduleCount) buffers, \(scheduledSamples) samples (\(totalMs)ms audio)")
+            }
             playerNode.stop()
             isPlaying = false
+            scheduledSamples = 0
+            scheduleCount = 0
         }
     }
 }

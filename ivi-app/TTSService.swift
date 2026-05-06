@@ -40,11 +40,12 @@ final class TTSService: ObservableObject {
     private var audioConsumerTask: Task<Void, Never>?
     private var pendingTokens: [String] = []
     private var isCancelled = false
+    private var flushRequested = false
     private var idleTimer: DispatchSourceTimer?
 
     private let idleTimeout: TimeInterval = 60
     private let voice = "kit"
-    private let modelRepo = "sentium/holler-0.6b-6bit"
+    private let modelRepo = "~/Desktop/Files/AI/ivi/holler/checkpoints/holler-6voice-v1-6bit"
 
     // Pre-compiled regexes for preprocess() — avoids recompilation per token
     private static let rxCitation = try! NSRegularExpression(pattern: "\\n\\s*(Sources|References)\\s*:.*", options: .caseInsensitive)
@@ -141,8 +142,10 @@ final class TTSService: ObservableObject {
         }
 
         if let session = currentSession {
+            ttsLog("feed: \(cleaned.debugDescription)")
             session.feed(cleaned)
         } else {
+            ttsLog("pending: \(cleaned.debugDescription)")
             pendingTokens.append(cleaned)
         }
     }
@@ -150,20 +153,25 @@ final class TTSService: ObservableObject {
     /// Flush remaining text when LLM turn completes.
     func flush() {
         ttsLog("flush() — pending=\(pendingTokens.count) hasSession=\(currentSession != nil)")
-        if !pendingTokens.isEmpty {
-            let remaining = pendingTokens.joined()
-            pendingTokens.removeAll()
-            currentSession?.feed(remaining)
-        }
-        let session = currentSession
-        Task {
-            await session?.finish()
+        if let session = currentSession {
+            if !pendingTokens.isEmpty {
+                let remaining = pendingTokens.joined()
+                ttsLog("flush pending: \(remaining.debugDescription)")
+                pendingTokens.removeAll()
+                session.feed(remaining)
+            }
+            Task { await session.finish() }
+        } else {
+            // Session still loading — signal runSession() to flush after draining
+            flushRequested = true
+            ttsLog("flush deferred — session not ready, \(pendingTokens.count) tokens waiting")
         }
     }
 
     /// Cancel everything — stop audio, discard buffered text.
     func cancel() {
         isCancelled = true
+        flushRequested = false
         currentSession?.cancel()
         currentSession = nil
         audioConsumerTask?.cancel()
@@ -185,12 +193,22 @@ final class TTSService: ObservableObject {
     private func runSession() async {
         do {
             let model = try await ensureModel()
+            model.configuration.log = { msg in
+                if !msg.contains("[generate] raw chunk") { ttsLog("[Holler] \(msg)") }
+            }
             let session = model.makeSession(voice: voice)
             self.currentSession = session
-            for token in self.pendingTokens {
-                session.feed(token)
+            if !self.pendingTokens.isEmpty {
+                let joined = self.pendingTokens.joined()
+                ttsLog("draining \(self.pendingTokens.count) pending tokens: \(joined.debugDescription)")
+                session.feed(joined)
+                self.pendingTokens.removeAll()
             }
-            self.pendingTokens.removeAll()
+            if self.flushRequested {
+                ttsLog("honoring deferred flush")
+                self.flushRequested = false
+                await session.finish()
+            }
 
             for try await chunk in session.audio {
                 if isCancelled { break }
