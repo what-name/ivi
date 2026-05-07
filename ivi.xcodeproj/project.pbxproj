@@ -22,6 +22,7 @@
 		4891F165A0CE6B903CA54DBC /* NotchPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E404342CB16B438491CB798 /* NotchPanel.swift */; };
 		4CE0FD9DCA25AA6E8C5539D4 /* DashMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D61B09C29D4E3CC116F39E57 /* DashMascot.swift */; };
 		4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B7AC4FE3C4606A9AC471D5 /* NotchView.swift */; };
+		519076C5190D7BA4AE911B31 /* PermissionFlow in Frameworks */ = {isa = PBXBuildFile; productRef = 5B9DC0C795F2A2ED38E72C1D /* PermissionFlow */; };
 		59103001256AAAB83D62A57E /* TTSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 433342E41FCEE371913C70E6 /* TTSService.swift */; };
 		5BFAD156EFF45BCB81755810 /* AuroraBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01A55CA00A7523F79645732F /* AuroraBorder.swift */; };
 		6268133B0D30342C83C8D431 /* TTSPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF4396C3036BE87D92A25EEA /* TTSPlayer.swift */; };
@@ -33,6 +34,7 @@
 		812BD38F156660C91E64CAA8 /* NotchShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C0416B26DD1E33C5CF7573 /* NotchShape.swift */; };
 		908A43CB1E176AEC3FD4C749 /* EnvironmentValues+Notch.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0D780D2507904054DDBD51 /* EnvironmentValues+Notch.swift */; };
 		9620655004D37A4BBCB05A01 /* SidecarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E1FB2B1B9C9F84AFAF35AD /* SidecarService.swift */; };
+		A36FF5B629245E43699F5B0D /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 432AA31E1F573C67472017F0 /* OnboardingView.swift */; };
 		BEC8993B542E45535513E17A /* NotchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08A36697CB43483BFF79C013 /* NotchState.swift */; };
 		CD46CABEA2B4A0DA490039E4 /* VoiceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */; };
 		D0ED736F965C7417B860F534 /* NotchContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3119D621E9C92DCAAC12CA1 /* NotchContentView.swift */; };
@@ -42,6 +44,7 @@
 		E2063BF104FB285496B2456A /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CC8AF7940B5CF715A07DE63 /* App.swift */; };
 		E3823AE7C9884240D280EA8E /* NotchGlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCDCD3950E2CF0B5DD78CADA /* NotchGlow.swift */; };
 		E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */; };
+		F21627DC5BCBC4F40F267560 /* ModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43649DF93A10B2A8A3B7F825 /* ModelManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,7 +59,9 @@
 		2E404342CB16B438491CB798 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
 		33908655472E304CE02759BF /* holler */ = {isa = PBXFileReference; lastKnownFileType = folder; name = holler; path = holler; sourceTree = SOURCE_ROOT; };
 		3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectableMarkdown.swift; sourceTree = "<group>"; };
+		432AA31E1F573C67472017F0 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		433342E41FCEE371913C70E6 /* TTSService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSService.swift; sourceTree = "<group>"; };
+		43649DF93A10B2A8A3B7F825 /* ModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManager.swift; sourceTree = "<group>"; };
 		5E580CFFF1DF3537B702113D /* DynamicNotchControllable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DynamicNotchControllable.swift; sourceTree = "<group>"; };
 		5F6AD29B8E117B1936AE79F5 /* ivi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ivi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		61C0416B26DD1E33C5CF7573 /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
@@ -93,6 +98,7 @@
 			files = (
 				2D4C3E6F8D4B0E64124CC0C2 /* FluidAudio in Frameworks */,
 				1487FB32966A516ED97117EC /* HollerKit in Frameworks */,
+				519076C5190D7BA4AE911B31 /* PermissionFlow in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -150,11 +156,13 @@
 				84CC27FCB653FD9E61C4A36D /* Info.plist */,
 				84B66F9D0BDC56537176C3EC /* ivi-Bridging-Header.h */,
 				E2898CC655627864A0A8CDB8 /* ivi.entitlements */,
+				43649DF93A10B2A8A3B7F825 /* ModelManager.swift */,
 				1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */,
 				08A36697CB43483BFF79C013 /* NotchState.swift */,
 				D144AC48C4CBCC8C6787986A /* NotchViews.swift */,
 				1551D869329AEFE4A98E9866 /* ObjCException.h */,
 				05BA7E79EB771493363714C9 /* ObjCException.m */,
+				432AA31E1F573C67472017F0 /* OnboardingView.swift */,
 				879BA2208D5D008359B626B6 /* ScreenContext.swift */,
 				3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */,
 				878C32E27E2CDD339DC67A14 /* SettingsView.swift */,
@@ -195,6 +203,7 @@
 			packageProductDependencies = (
 				27F51B1055A872356178F421 /* FluidAudio */,
 				A23128B68F32C4B0E077191A /* HollerKit */,
+				5B9DC0C795F2A2ED38E72C1D /* PermissionFlow */,
 			);
 			productName = ivi;
 			productReference = 5F6AD29B8E117B1936AE79F5 /* ivi.app */;
@@ -226,6 +235,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				C3889C04C4B66FAADD65CA33 /* XCRemoteSwiftPackageReference "FluidAudio" */,
+				46553FB54C4743DE5EF84A42 /* XCRemoteSwiftPackageReference "PermissionFlow" */,
 				90E5264ADDE7DE00A24086F7 /* XCLocalSwiftPackageReference "holler" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -278,6 +288,7 @@
 				46926950916D82089FAC5BA3 /* DynamicNotchStyle.swift in Sources */,
 				908A43CB1E176AEC3FD4C749 /* EnvironmentValues+Notch.swift in Sources */,
 				2E4436813ACC67C1F6CCC03B /* EyeBehavior.swift in Sources */,
+				F21627DC5BCBC4F40F267560 /* ModelManager.swift in Sources */,
 				0B243D40B36B4DE3BB66A93A /* NSScreen+Notch.swift in Sources */,
 				D0ED736F965C7417B860F534 /* NotchContentView.swift in Sources */,
 				E3823AE7C9884240D280EA8E /* NotchGlow.swift in Sources */,
@@ -288,6 +299,7 @@
 				4F3C2FB8F824935C9BDDFA2D /* NotchView.swift in Sources */,
 				424B064F37F97195790D4B02 /* NotchViews.swift in Sources */,
 				66FA09638C7FE49A8E315F66 /* ObjCException.m in Sources */,
+				A36FF5B629245E43699F5B0D /* OnboardingView.swift in Sources */,
 				64FA9FAF496C3962BB1CF201 /* ScreenContext.swift in Sources */,
 				E964A79C1944194302E269E5 /* SelectableMarkdown.swift in Sources */,
 				39149A0863AB31512E7F8C6E /* SettingsView.swift in Sources */,
@@ -510,6 +522,14 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		46553FB54C4743DE5EF84A42 /* XCRemoteSwiftPackageReference "PermissionFlow" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/jaywcjlove/PermissionFlow";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
 		C3889C04C4B66FAADD65CA33 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/FluidInference/FluidAudio";
@@ -525,6 +545,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C3889C04C4B66FAADD65CA33 /* XCRemoteSwiftPackageReference "FluidAudio" */;
 			productName = FluidAudio;
+		};
+		5B9DC0C795F2A2ED38E72C1D /* PermissionFlow */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 46553FB54C4743DE5EF84A42 /* XCRemoteSwiftPackageReference "PermissionFlow" */;
+			productName = PermissionFlow;
 		};
 		A23128B68F32C4B0E077191A /* HollerKit */ = {
 			isa = XCSwiftPackageProductDependency;

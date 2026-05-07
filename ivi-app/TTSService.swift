@@ -42,10 +42,11 @@ final class TTSService: ObservableObject {
     private var isCancelled = false
     private var flushRequested = false
     private var idleTimer: DispatchSourceTimer?
+    private var debugSentences: [String] = []
 
     private let idleTimeout: TimeInterval = 60
     private let voice = "kit"
-    private let modelRepo = "~/Desktop/Files/AI/ivi/holler/checkpoints/holler-6voice-v1-6bit"
+    private var modelRepo: String { ModelManager.ttsDir.resolvingSymlinksInPath().path }
 
     // Pre-compiled regexes for preprocess() — avoids recompilation per token
     private static let rxCitation = try! NSRegularExpression(pattern: "\\n\\s*(Sources|References)\\s*:.*", options: .caseInsensitive)
@@ -170,6 +171,7 @@ final class TTSService: ObservableObject {
 
     /// Cancel everything — stop audio, discard buffered text.
     func cancel() {
+        let wasActive = currentSession != nil || audioConsumerTask != nil
         isCancelled = true
         flushRequested = false
         currentSession?.cancel()
@@ -177,9 +179,12 @@ final class TTSService: ObservableObject {
         audioConsumerTask?.cancel()
         audioConsumerTask = nil
         pendingTokens.removeAll()
-        TTSPlayer.shared.stop()
+        debugSentences.removeAll()
+        if wasActive {
+            TTSPlayer.shared.stop()
+            ttsLog("TTS cancelled (interrupted)")
+        }
         isSpeaking = false
-        ttsLog("TTS cancelled")
     }
 
     /// Reset state for a new turn.
@@ -193,8 +198,11 @@ final class TTSService: ObservableObject {
     private func runSession() async {
         do {
             let model = try await ensureModel()
-            model.configuration.log = { msg in
+            model.configuration.log = { [weak self] msg in
                 if !msg.contains("[generate] raw chunk") { ttsLog("[Holler] \(msg)") }
+                if msg.contains("[session] synthesize:") {
+                    Task { @MainActor in self?.debugSentences.append(msg) }
+                }
             }
             let session = model.makeSession(voice: voice)
             self.currentSession = session
@@ -210,12 +218,24 @@ final class TTSService: ObservableObject {
                 await session.finish()
             }
 
+            var allSamples: [Float] = []
+
             for try await chunk in session.audio {
                 if isCancelled { break }
+                allSamples.append(contentsOf: chunk.samples)
                 let data = chunk.samples.withUnsafeBufferPointer { buffer in
                     Data(bytes: buffer.baseAddress!, count: buffer.count * MemoryLayout<Float>.size)
                 }
                 TTSPlayer.shared.scheduleAudio(data)
+            }
+
+            if !isCancelled {
+                TTSPlayer.shared.finishTurn()
+            }
+
+            if !allSamples.isEmpty {
+                Self.saveDebugAudio(samples: allSamples, text: self.debugSentences.joined(separator: " | "))
+                self.debugSentences.removeAll()
             }
         } catch {
             ttsLog("TTS session error: \(error)")
@@ -229,6 +249,48 @@ final class TTSService: ObservableObject {
     }
 
     // MARK: - Text Preprocessing
+
+    private static func saveDebugAudio(samples: [Float], text: String) {
+        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ivi/tts-debug")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let ts = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let baseName = ts
+
+        // WAV: 24kHz mono 16-bit PCM
+        let int16Samples = samples.map { sample -> Int16 in
+            let clamped = max(-1.0, min(1.0, sample))
+            return Int16(clamped * 32767)
+        }
+        var wavData = Data()
+        let dataSize = UInt32(int16Samples.count * 2)
+        let fileSize = dataSize + 36
+        wavData.append(contentsOf: "RIFF".utf8)
+        wavData.append(contentsOf: withUnsafeBytes(of: fileSize.littleEndian) { Array($0) })
+        wavData.append(contentsOf: "WAVE".utf8)
+        wavData.append(contentsOf: "fmt ".utf8)
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt32(16).littleEndian) { Array($0) })
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })   // PCM
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) })   // mono
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt32(24000).littleEndian) { Array($0) }) // sample rate
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt32(48000).littleEndian) { Array($0) }) // byte rate
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt16(2).littleEndian) { Array($0) })   // block align
+        wavData.append(contentsOf: withUnsafeBytes(of: UInt16(16).littleEndian) { Array($0) })  // bits per sample
+        wavData.append(contentsOf: "data".utf8)
+        wavData.append(contentsOf: withUnsafeBytes(of: dataSize.littleEndian) { Array($0) })
+        for sample in int16Samples {
+            withUnsafeBytes(of: sample.littleEndian) { wavData.append(contentsOf: $0) }
+        }
+
+        let wavFile = dir.appendingPathComponent("\(baseName).wav")
+        let txtFile = dir.appendingPathComponent("\(baseName).txt")
+        try? wavData.write(to: wavFile)
+        try? text.write(to: txtFile, atomically: true, encoding: .utf8)
+
+        let durationMs = Int(Double(samples.count) / 24.0)
+        ttsLog("saved debug audio: \(baseName).wav (\(durationMs)ms, \(samples.count) samples)")
+    }
 
     private func preprocess(_ text: String) -> String {
         var result = text

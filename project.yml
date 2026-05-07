@@ -11,6 +11,9 @@ packages:
     from: "0.12.4"
   Holler:
     path: ./holler
+  PermissionFlow:
+    url: https://github.com/jaywcjlove/PermissionFlow
+    from: "1.0.0"
 targets:
   ivi:
     type: application
@@ -45,6 +48,8 @@ targets:
       - package: FluidAudio
       - package: Holler
         product: HollerKit
+      - package: PermissionFlow
+        product: PermissionFlow
     preBuildScripts:
       - name: Bundle Bun Runtime
         script: '"${PROJECT_DIR}/scripts/bundle-bun.sh"'

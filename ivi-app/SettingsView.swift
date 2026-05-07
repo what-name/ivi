@@ -11,6 +11,11 @@ struct SettingsView: View {
                     Label("General", systemImage: "gearshape")
                 }
 
+            ModelsSettingsTab()
+                .tabItem {
+                    Label("Models", systemImage: "arrow.down.circle")
+                }
+
             PermissionsSettingsTab()
                 .tabItem {
                     Label("Permissions", systemImage: "lock.shield")
@@ -21,7 +26,7 @@ struct SettingsView: View {
                     Label("About", systemImage: "info.circle")
                 }
         }
-        .frame(width: 480, height: 320)
+        .frame(width: 480, height: 360)
     }
 }
 
@@ -61,6 +66,55 @@ struct GeneralSettingsTab: View {
             // If registration fails, revert the toggle
             launchAtLogin = !enabled
         }
+    }
+}
+
+// MARK: - Models
+
+struct ModelsSettingsTab: View {
+    @ObservedObject private var models = ModelManager.shared
+
+    var body: some View {
+        Form {
+            Section {
+                ModelDownloadRow(
+                    name: "Speech Recognition (Parakeet)",
+                    size: "~460 MB",
+                    state: models.sttState,
+                    onRetry: { models.retrySTT() }
+                )
+
+                ModelDownloadRow(
+                    name: "Text to Speech (Holler)",
+                    size: "~1.7 GB",
+                    state: models.ttsState,
+                    onRetry: { models.retryTTS() }
+                )
+            } header: {
+                Text("Speech Models")
+            } footer: {
+                if models.allDownloaded {
+                    Text("All models downloaded. Stored in ~/.ivi/models/")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let err = ModelManager.checkDiskSpace() {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if !models.allDownloaded {
+                Section {
+                    Button("Download All") {
+                        models.startDownloads()
+                    }
+                    .disabled(models.isDownloading)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { models.refreshState() }
     }
 }
 
@@ -407,7 +461,7 @@ struct PermissionsSettingsTab: View {
     }
 
     private func openAccessibilitySettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")!)
     }
 
     private func requestMicrophone() {
@@ -418,7 +472,7 @@ struct PermissionsSettingsTab: View {
             }
         } else {
             // Already denied — open System Settings
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone")!)
         }
     }
 }

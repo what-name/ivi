@@ -316,6 +316,20 @@ function spawnCli() {
     `[ivi] Auth: ${useProxy ? "no Claude subscription — using proxy" : "OAuth detected — using user subscription"}`,
   );
 
+  // cli.js requires ~/.claude.json to exist even without OAuth.
+  // For non-OAuth users, create it with the proxy secret so cli.js can start.
+  if (useProxy) {
+    const claudeJsonPath = `${homedir()}/.claude.json`;
+    if (!existsSync(claudeJsonPath)) {
+      const config = {
+        hasCompletedOnboarding: true,
+        primaryApiKey: process.env.IVI_PROXY_SECRET || "ivi-proxy",
+      };
+      writeFileSync(claudeJsonPath, JSON.stringify(config, null, 2));
+      console.log("[ivi] Created ~/.claude.json for proxy auth");
+    }
+  }
+
   const systemPrompt = buildSystemPrompt();
   const settingsJson = JSON.stringify({
     // Preserve thinking content in stream output — redacted by default since v2.1.69

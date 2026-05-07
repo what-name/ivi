@@ -20,17 +20,33 @@ struct iviApp: App {
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var eventTap: CFMachPort?
+    private var eventTapRetries = 0
     private var sidecarProcess: Process?
     private nonisolated(unsafe) var isShuttingDown = false
+
+    private var onboardingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
 
-        // Load speech models in background
-        VoiceManager.shared.loadModels()
-        // Pre-allocate the AVAudioEngine graph (no tap installed yet, no mic dot).
-        // Removes 20-60ms of cold-start cost from the first voice recording.
-        VoiceManager.shared.warmUp()
+        let step = OnboardingStep.current
+        logger.info("applicationDidFinishLaunching — onboarding step: \(step.rawValue), isComplete: \(OnboardingStep.isComplete)")
+
+        if !OnboardingStep.isComplete {
+            showOnboarding()
+            return
+        }
+
+        launchAfterOnboarding()
+    }
+
+    /// Full app launch — called after onboarding completes or if already done.
+    func launchAfterOnboarding() {
+        // Load speech models if downloaded
+        if ModelManager.shared.sttState == .downloaded {
+            VoiceManager.shared.loadModels()
+            VoiceManager.shared.warmUp()
+        }
 
         // Menu bar icon — ivi "--" eyes
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -46,16 +62,64 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Quit ivi", action: #selector(quitApp), keyEquivalent: "q"))
         statusItem?.menu = menu
 
-        requestAccessibilityIfNeeded()
+        // Don't prompt for accessibility here — onboarding handles it.
+        // Just check silently so the event tap knows the state.
         setupEventTap()
 
         // Launch main sidecar (TTS launched on demand by TTSService)
         launchSidecar()
     }
 
+    private func showOnboarding() {
+        logger.info("showOnboarding() called — showing dock icon and creating window")
+
+        // If already showing, just bring to front
+        if let existing = onboardingWindow, existing.isVisible {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = NSColor(white: 0.08, alpha: 1.0)
+        window.contentView = NSHostingView(rootView: OnboardingView(onComplete: { [weak self] in
+            window.close()
+            self?.onboardingWindow = nil
+            // Switch back to menu bar app (no dock icon)
+            NSApp.setActivationPolicy(.accessory)
+            self?.launchAfterOnboarding()
+        }))
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = true
+        onboardingWindow = window
+
+        // Show dock icon + activate AFTER window exists (LSUIElement relaunch fix)
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
         killSidecar()
+    }
+
+    /// Called when the app is "reopened" — e.g. after FDA quit-and-reopen, or clicking
+    /// the dock icon. If onboarding isn't done and no window is visible, recreate it.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows && !OnboardingStep.isComplete {
+            showOnboarding()
+        }
+        return true
     }
 
     // MARK: - Menu Bar Icon
@@ -486,10 +550,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            logger.warning("CGEventTap failed — falling back to NSEvent monitors (tap only, no hold)")
-            setupFallbackMonitors()
+            // AX permission may not have propagated yet (just granted in onboarding).
+            // Retry a few times before falling back to NSEvent monitors.
+            if eventTapRetries < 5 {
+                eventTapRetries += 1
+                logger.info("CGEventTap failed — retrying in 1s (attempt \(self.eventTapRetries)/5)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    self.setupEventTap()
+                }
+            } else {
+                logger.warning("CGEventTap failed after 5 retries — falling back to NSEvent monitors (tap only, no hold)")
+                setupFallbackMonitors()
+            }
             return
         }
+        eventTapRetries = 0
 
         self.eventTap = tap
         let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -507,6 +582,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotchState.shared.startScreenCapture()
         NotchManager.shared.showPassive()
         TTSService.shared.preload()
+        TTSPlayer.shared.warmUp()
 
         // Schedule a commit: if still held at +minimumKeyTime, start the mic
         // and flip the recording UI. Cancelled on keyUp if the user releases
@@ -635,7 +711,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         if let existing = settingsWindow, existing.isVisible {
             existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             return
         }
 
@@ -651,7 +727,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         settingsWindow = window
     }
 

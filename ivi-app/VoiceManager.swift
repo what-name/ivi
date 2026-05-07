@@ -1,10 +1,14 @@
 import AVFoundation
 import FluidAudio
 
-private func voiceLog(_ message: String) {
+private let voiceLogDateFormatter: DateFormatter = {
     let df = DateFormatter()
     df.dateFormat = "HH:mm:ss.SSS"
-    let line = "[Voice \(df.string(from: Date()))] \(message)\n"
+    return df
+}()
+
+private func voiceLog(_ message: String) {
+    let line = "[Voice \(voiceLogDateFormatter.string(from: Date()))] \(message)\n"
     guard let data = line.data(using: .utf8) else { return }
     let logDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/ivi")
     let logFile = logDir.appendingPathComponent("swift.log")
@@ -38,9 +42,6 @@ final class VoiceManager: ObservableObject {
     /// `AVAudioEngine()`+`.prepare()` fresh takes 20-60ms on first run.
     private var audioEngine: AVAudioEngine?
     private var tapInstalled: Bool = false
-    /// Off-main task that calls `engine.start()` — cancellable so a fast release
-    /// after commit doesn't leave the engine running after cancel/stop fired.
-    private var engineStartTask: Task<Void, Never>?
     private let bufferLock = NSLock()
     private var audioBuffers: [AVAudioPCMBuffer] = []
 
@@ -48,19 +49,24 @@ final class VoiceManager: ObservableObject {
 
     // MARK: - Pre-warm
 
-    /// Allocate the `AVAudioEngine` at launch so the first record doesn't pay
-    /// the `AVAudioEngine()` construction cost. Deliberately does NOT call
-    /// `.prepare()` or touch any node — preparing with only `outputNode`
-    /// referenced leaves the engine in a state where a later `inputNode` tap
-    /// fails to `start()` with error -10867 (kAudioUnitErr_Uninitialized).
-    /// prepare() runs just-in-time inside `startRecording`'s detached task,
-    /// after the input tap is installed.
+    /// Allocate and prepare the `AVAudioEngine` at launch so recording
+    /// starts fast. Touching `inputNode` forces the engine to set up the
+    /// input audio unit graph, then `prepare()` pre-allocates buffers.
+    /// This means `engine.start()` at record time is <10ms.
     func warmUp() {
         guard audioEngine == nil else { return }
         let engine = AVAudioEngine()
         audioEngine = engine
         observeConfigurationChange(on: engine)
-        voiceLog("AVAudioEngine allocated")
+
+        let inputNode = engine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0 else {
+            voiceLog("AVAudioEngine allocated (degenerate format, prepare deferred)")
+            return
+        }
+        engine.prepare()
+        voiceLog("AVAudioEngine allocated + prepared (\(Int(format.sampleRate))Hz, \(format.channelCount)ch)")
     }
 
     // MARK: - Engine invalidation (sleep/wake, device swap, route change)
@@ -82,10 +88,6 @@ final class VoiceManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if self.engineStartTask != nil {
-                    voiceLog("Config change during engine startup — deferring to startTask completion")
-                    return
-                }
                 self.invalidateEngine(reason: "configuration change")
             }
         }
@@ -94,8 +96,6 @@ final class VoiceManager: ObservableObject {
     /// Tear the engine down. Next `startRecording` lazily rebuilds it.
     private func invalidateEngine(reason: String) {
         voiceLog("Invalidating engine: \(reason)")
-        engineStartTask?.cancel()
-        engineStartTask = nil
         if let configObserver {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil
@@ -118,16 +118,23 @@ final class VoiceManager: ObservableObject {
 
     // MARK: - Model Loading
 
-    /// Load Parakeet models. Call once at app launch.
-    /// First run downloads ~800MB, subsequent loads are fast (~170ms warm).
+    /// Load Parakeet models from ~/.ivi/models/parakeet-v3/.
+    /// Only call after ModelManager confirms STT is downloaded.
     func loadModels() {
         guard !isModelLoaded else { return }
+
+        let modelDir = ModelManager.sttDir
+        guard FileManager.default.fileExists(atPath: modelDir.path) else {
+            voiceLog("STT models not downloaded yet — skipping load")
+            return
+        }
+
         let start = CFAbsoluteTimeGetCurrent()
-        voiceLog("Loading Parakeet models...")
+        voiceLog("Loading Parakeet models from \(modelDir.path)...")
 
         Task.detached(priority: .userInitiated) {
             do {
-                let models = try await AsrModels.downloadAndLoad()
+                let models = try await AsrModels.load(from: modelDir, version: .v3)
                 let dlMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
                 let manager = AsrManager(config: .default)
                 try await manager.initialize(models: models)
@@ -138,7 +145,7 @@ final class VoiceManager: ObservableObject {
                     self.asrManager = manager
                     self.isModelLoaded = true
                     self.isVoiceLoading = false
-                    voiceLog("Parakeet models loaded in \(totalMs)ms (download+compile: \(dlMs)ms)")
+                    voiceLog("Parakeet models loaded in \(totalMs)ms (compile: \(dlMs)ms)")
                 }
             } catch {
                 let elapsed = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
@@ -195,7 +202,7 @@ final class VoiceManager: ObservableObject {
 
         var installError: NSError?
         let installed = ObjCExceptionTry({
-            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 guard let self else { return }
                 self.bufferLock.lock()
                 self.audioBuffers.append(buffer)
@@ -224,49 +231,36 @@ final class VoiceManager: ObservableObject {
         }
 
         tapInstalled = true
-        voiceLog("Tap installed — \(format.channelCount)ch \(Int(format.sampleRate))Hz, starting engine...")
 
-        engineStartTask = Task.detached(priority: .userInitiated) { [weak self] in
-            var prepareError: NSError?
-            let prepared = ObjCExceptionTry({
-                engine.prepare()
-            }, &prepareError)
+        // Prepare + start synchronously — engine was pre-prepared in warmUp(),
+        // so this is fast (<10ms). No Task.detached needed.
+        var prepareError: NSError?
+        let prepared = ObjCExceptionTry({
+            engine.prepare()
+        }, &prepareError)
 
-            if !prepared {
-                let reason = prepareError?.localizedDescription ?? "unknown"
-                await MainActor.run { [weak self] in
-                    voiceLog("engine.prepare() NSException: \(reason) — invalidating")
-                    self?.invalidateEngine(reason: "prepare NSException: \(reason)")
-                }
-                return
-            }
+        if !prepared {
+            let reason = prepareError?.localizedDescription ?? "unknown"
+            voiceLog("engine.prepare() NSException: \(reason) — invalidating")
+            invalidateEngine(reason: "prepare NSException: \(reason)")
+            return false
+        }
 
-            guard !Task.isCancelled else { return }
-
-            do {
-                try engine.start()
-                await MainActor.run { [weak self] in
-                    guard let self, !Task.isCancelled else { return }
-                    self.isRecording = true
-                    NotchState.shared.isRecording = true
-                    voiceLog("Engine running — isRecording=true")
-                }
-            } catch {
-                let message = error.localizedDescription
-                await MainActor.run { [weak self] in
-                    voiceLog("engine.start() failed: \(message) — invalidating")
-                    self?.invalidateEngine(reason: "start failed: \(message)")
-                }
-            }
+        do {
+            try engine.start()
+            isRecording = true
+            NotchState.shared.isRecording = true
+            voiceLog("Engine running — \(format.channelCount)ch \(Int(format.sampleRate))Hz, isRecording=true")
+        } catch {
+            voiceLog("engine.start() failed: \(error.localizedDescription) — invalidating")
+            invalidateEngine(reason: "start failed: \(error.localizedDescription)")
+            return false
         }
         return true
     }
 
     /// Cancel recording without transcribing (e.g., user started Ctrl+key combo).
     func cancelRecording() {
-        engineStartTask?.cancel()
-        engineStartTask = nil
-
         if let engine = audioEngine {
             if engine.isRunning { engine.stop() }
             if tapInstalled {
@@ -287,11 +281,6 @@ final class VoiceManager: ObservableObject {
 
     /// Stop recording, transcribe, return text. Returns nil if no speech detected.
     func stopAndTranscribe() async -> String? {
-        if let task = engineStartTask {
-            await task.value
-            engineStartTask = nil
-        }
-
         guard isRecording else {
             voiceLog("stopAndTranscribe — not recording, returning nil")
             NotchState.shared.isRecording = false
