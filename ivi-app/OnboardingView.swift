@@ -26,12 +26,7 @@ enum OnboardingStep: String, CaseIterable {
     }
 
     var index: Int {
-        switch self {
-        case .welcome: return 0
-        case .permissions: return 1
-        case .downloads: return 2
-        case .done: return 3
-        }
+        Self.allCases.firstIndex(of: self)!
     }
 
     var progress: Double {
@@ -43,7 +38,6 @@ enum OnboardingStep: String, CaseIterable {
 
 struct OnboardingView: View {
     @State private var step: OnboardingStep = OnboardingStep.current
-    @State private var appeared = false
     var onComplete: () -> Void
 
     private let rainbowGradient = LinearGradient(
@@ -98,9 +92,6 @@ struct OnboardingView: View {
         .background(Color(white: 0.08))
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.6)) { appeared = true }
-        }
     }
 
     private func advance(to next: OnboardingStep) {
@@ -643,7 +634,7 @@ private struct DownloadsStep: View {
                     OnboardingModelRow(
                         icon: "waveform",
                         name: "Speech Recognition",
-                        size: "460 MB",
+                        size: ModelManager.sttSizeLabel,
                         state: models.sttState,
                         onRetry: { models.retrySTT() }
                     )
@@ -655,7 +646,7 @@ private struct DownloadsStep: View {
                     OnboardingModelRow(
                         icon: "speaker.wave.2.fill",
                         name: "Text to Speech",
-                        size: "1.7 GB",
+                        size: ModelManager.ttsSizeLabel,
                         state: models.ttsState,
                         onRetry: { models.retryTTS() }
                     )

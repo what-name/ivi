@@ -79,14 +79,14 @@ struct ModelsSettingsTab: View {
             Section {
                 ModelDownloadRow(
                     name: "Speech Recognition (Parakeet)",
-                    size: "~460 MB",
+                    size: ModelManager.sttSizeLabel,
                     state: models.sttState,
                     onRetry: { models.retrySTT() }
                 )
 
                 ModelDownloadRow(
                     name: "Text to Speech (Holler)",
-                    size: "~1.7 GB",
+                    size: ModelManager.ttsSizeLabel,
                     state: models.ttsState,
                     onRetry: { models.retryTTS() }
                 )
