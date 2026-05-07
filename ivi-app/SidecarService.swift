@@ -127,7 +127,7 @@ final class SidecarService: ObservableObject {
                             let lineStr = String(line)
                             if lineStr.hasPrefix("data: ") {
                                 let jsonStr = String(lineStr.dropFirst(6))
-                                self.processSSEData(jsonStr)
+                                await self.processSSEData(jsonStr)
                             }
                         }
                     }
@@ -141,7 +141,7 @@ final class SidecarService: ObservableObject {
                     let lineStr = String(line)
                     if lineStr.hasPrefix("data: ") {
                         let jsonStr = String(lineStr.dropFirst(6))
-                        self.processSSEData(jsonStr)
+                        await self.processSSEData(jsonStr)
                     }
                 }
             }
@@ -151,12 +151,12 @@ final class SidecarService: ObservableObject {
         }
     }
 
-    private func processSSEData(_ jsonStr: String) {
+    private func processSSEData(_ jsonStr: String) async {
         guard let data = jsonStr.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else { return }
 
-        Task { @MainActor in
+        await MainActor.run {
             switch type {
             case "text":
                 if let content = json["content"] as? String {

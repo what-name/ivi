@@ -199,7 +199,7 @@ final class TTSService: ObservableObject {
         do {
             let model = try await ensureModel()
             model.configuration.log = { [weak self] msg in
-                if !msg.contains("[generate] raw chunk") { ttsLog("[Holler] \(msg)") }
+                ttsLog("[Holler] \(msg)")
                 if msg.contains("[session] synthesize:") {
                     Task { @MainActor in self?.debugSentences.append(msg) }
                 }
