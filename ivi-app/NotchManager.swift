@@ -176,6 +176,9 @@ final class NotchManager: ObservableObject {
     private func showInternal(passive: Bool) {
         notchLog("show: passive=\(passive) isVisible=\(isVisible) isTransitioning=\(isTransitioning)")
         if isVisible {
+            if passive && notch?.panel?.isKeyWindow != true {
+                isPassive = true
+            }
             if !passive { focusInput() }
             return
         }
