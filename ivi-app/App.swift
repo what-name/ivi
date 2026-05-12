@@ -93,9 +93,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = NSHostingView(rootView: OnboardingView(onComplete: { [weak self] in
             window.close()
             self?.onboardingWindow = nil
-            // Switch back to menu bar app (no dock icon)
             NSApp.setActivationPolicy(.accessory)
             self?.launchAfterOnboarding()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NotchManager.shared.toggle()
+            }
         }))
         window.center()
         window.isReleasedWhenClosed = false
@@ -105,7 +107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Show dock icon + activate AFTER window exists (LSUIElement relaunch fix)
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -386,7 +388,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyStore.keyCode >= 0
     }
 
-    private func setupEventTap() {
+    func setupEventTap() {
+        guard eventTap == nil else { return }
         // Active tap: can consume hotkey events (prevents emoji picker for Fn, etc.)
         // Also listen for keyUp to properly detect key+modifier hotkey release
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)

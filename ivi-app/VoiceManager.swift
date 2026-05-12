@@ -118,7 +118,7 @@ final class VoiceManager: ObservableObject {
 
     // MARK: - Model Loading
 
-    /// Load Parakeet models from ~/.ivi/models/parakeet-v3/.
+    /// Load Parakeet models from ~/.ivi/models/parakeet-v2/.
     /// Only call after ModelManager confirms STT is downloaded.
     func loadModels() {
         guard !isModelLoaded else { return }
@@ -134,7 +134,7 @@ final class VoiceManager: ObservableObject {
 
         Task.detached(priority: .userInitiated) {
             do {
-                let models = try await AsrModels.load(from: modelDir, version: .v3)
+                let models = try await AsrModels.load(from: modelDir, version: .v2)
                 let dlMs = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
                 let manager = AsrManager(config: .default)
                 try await manager.initialize(models: models)

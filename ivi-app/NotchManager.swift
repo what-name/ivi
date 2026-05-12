@@ -127,6 +127,7 @@ final class NotchManager: ObservableObject {
 
     func toggle() {
         notchLog("toggle: isVisible=\(isVisible) isPassive=\(isPassive) isCompact=\(isCompact) isTransitioning=\(isTransitioning)")
+        NotificationCenter.default.post(name: .init("ivi.notch.toggled"), object: nil)
         // Passive → active promotion always allowed, even mid-transition.
         // Just flip the flag — expand's completion checks isPassive and
         // will call focusInput() when the animation finishes.
@@ -339,6 +340,7 @@ final class NotchManager: ObservableObject {
 
     private func restorePreviousApp() {
         previousApp = nil
+        guard NSApp.activationPolicy() == .accessory else { return }
         NSApp.hide(nil)
     }
 

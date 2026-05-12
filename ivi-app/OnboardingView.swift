@@ -73,7 +73,10 @@ struct OnboardingView: View {
                 case .welcome:
                     WelcomeStep(onContinue: { advance(to: .permissions) })
                 case .permissions:
-                    PermissionsStep(onContinue: { advance(to: .downloads) })
+                    PermissionsStep(onContinue: {
+                        AppDelegate.shared?.setupEventTap()
+                        advance(to: .downloads)
+                    })
                 case .downloads:
                     DownloadsStep(onContinue: { advance(to: .done) })
                 case .done:
@@ -92,6 +95,11 @@ struct OnboardingView: View {
         .background(Color(white: 0.08))
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        .onAppear {
+            if ModelManager.checkDiskSpace() == nil {
+                ModelManager.shared.startDownloads()
+            }
+        }
     }
 
     private func advance(to next: OnboardingStep) {
@@ -665,24 +673,21 @@ private struct DownloadsStep: View {
 
             Spacer()
 
-            if models.allDownloaded {
-                PillButton(title: "Continue", action: onContinue)
-                    .padding(.bottom, 48)
-            } else if diskError != nil {
+            if diskError != nil {
                 PillButton(title: "Check Again", action: {
                     diskError = nil
                     startDownloadsIfNeeded()
                 })
                 .padding(.bottom, 48)
             } else {
-                Button(action: onContinue) {
-                    Text("Skip for now — use text only")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                VStack(spacing: 10) {
+                    PillButton(title: "Continue", action: onContinue)
+
+                    Text("Downloads will continue in the background")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.3))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .padding(.bottom, 48)
+                .padding(.bottom, 40)
             }
         }
         .onAppear { startDownloadsIfNeeded() }
@@ -704,6 +709,13 @@ private struct OnboardingModelRow: View {
     let state: ModelManager.ModelState
     let onRetry: () -> Void
 
+    @State private var shimmerOffset: CGFloat = -1
+
+    private var isDownloading: Bool {
+        if case .downloading = state { return true }
+        return false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
@@ -719,6 +731,7 @@ private struct OnboardingModelRow: View {
                     Text(statusText)
                         .font(.system(size: 11))
                         .foregroundStyle(statusColor.opacity(0.8))
+                        .contentTransition(.numericText())
                 }
 
                 Spacer()
@@ -744,12 +757,23 @@ private struct OnboardingModelRow: View {
 
             if case .downloading(let progress) = state {
                 GeometryReader { geo in
+                    let fillWidth = max(2, geo.size.width * progress)
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2)
                             .fill(Color.white.opacity(0.08))
                         RoundedRectangle(cornerRadius: 2)
                             .fill(Color.white.opacity(0.35))
-                            .frame(width: geo.size.width * progress)
+                            .frame(width: fillWidth)
+                            .overlay(
+                                LinearGradient(
+                                    colors: [.clear, Color.white.opacity(0.4), .clear],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                                .frame(width: 40)
+                                .offset(x: fillWidth * shimmerOffset)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 2))
                             .animation(.linear(duration: 0.3), value: progress)
                     }
                 }
@@ -759,6 +783,16 @@ private struct OnboardingModelRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .animation(.easeInOut(duration: 0.25), value: state)
+        .onAppear { startShimmer() }
+        .onChange(of: isDownloading) { if isDownloading { startShimmer() } }
+    }
+
+    private func startShimmer() {
+        guard isDownloading else { return }
+        shimmerOffset = -0.3
+        withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+            shimmerOffset = 1.3
+        }
     }
 
     private var statusColor: Color {
@@ -780,55 +814,113 @@ private struct OnboardingModelRow: View {
     }
 }
 
-// MARK: - Step 4: Done
+
+// MARK: - Step 4: Try Your Hotkey
 
 private struct DoneStep: View {
     let onFinish: () -> Void
-    @State private var checkScale: CGFloat = 0.5
-    @State private var checkOpacity: Double = 0
+    @ObservedObject private var notch = NotchManager.shared
+
+    @State private var tapCount = 0
+    @State private var showContinue = false
+
+    private var hotkeyLabel: String {
+        HotkeyStore.modifierKeyCodes.sorted().map { HotkeyStore.modifierSymbol($0) }.joined()
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer()
 
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(.green)
-                .scaleEffect(checkScale)
-                .opacity(checkOpacity)
-                .onAppear {
-                    withAnimation(.spring(response: 0.6, dampingFraction: 0.65)) {
-                        checkScale = 1.0
-                        checkOpacity = 1.0
-                    }
-                }
+            if tapCount == 0 {
+                // First tap prompt
+                Text("Try it out")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
 
-            Text("You're all set")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.top, 20)
-
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
-                    ForEach(HotkeyStore.modifierKeyCodes.sorted(), id: \.self) { kc in
-                        Text(HotkeyStore.modifierSymbol(kc))
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .frame(minWidth: 30, minHeight: 30)
-                            .background(Color.white.opacity(0.1))
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
-                    }
-                }
-                Text("tap to toggle, hold to speak")
-                    .font(.system(size: 14))
+                Text("Tap \(hotkeyLabel) to open ivi")
+                    .font(.system(size: 15))
                     .foregroundStyle(Color.white.opacity(0.5))
+                    .padding(.top, 8)
+
+                hotkeyChip
+                    .padding(.top, 24)
+
+            } else if tapCount == 1 {
+                // Second tap prompt
+                Text("Nice!")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+
+                Text("Now tap \(hotkeyLabel) again to close it")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .padding(.top, 8)
+
+                hotkeyChip
+                    .padding(.top, 24)
+
+            } else {
+                // Done
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.green)
+
+                Text("You got it")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.top, 16)
+
+                Text("You can change the hotkey anytime in Settings")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(0.4))
+                    .padding(.top, 6)
             }
-            .padding(.top, 16)
 
             Spacer()
 
-            PillButton(title: "Start Using ivi", action: onFinish)
-                .padding(.bottom, 48)
+            if showContinue {
+                PillButton(title: "Start Using ivi", action: onFinish)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.bottom, 48)
+            }
+        }
+        .animation(.easeInOut(duration: 0.4), value: tapCount)
+        .animation(.easeInOut(duration: 0.3), value: showContinue)
+        .onReceive(NotificationCenter.default.publisher(for: .init("ivi.notch.toggled"))) { _ in
+            let newCount = tapCount + 1
+            tapCount = newCount
+            if newCount >= 2 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    showContinue = true
+                }
+            }
+        }
+    }
+
+    @State private var pulseScale: CGFloat = 1.0
+
+    private var hotkeyChip: some View {
+        HStack(spacing: 6) {
+            ForEach(HotkeyStore.modifierKeyCodes.sorted(), id: \.self) { kc in
+                Text(HotkeyStore.modifierSymbol(kc))
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 56, minHeight: 56)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13)
+                            .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                    )
+            }
+        }
+        .scaleEffect(pulseScale)
+        .shadow(color: Color.white.opacity(0.06), radius: 12)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                pulseScale = 1.06
+            }
         }
     }
 }

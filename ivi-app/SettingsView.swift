@@ -131,7 +131,7 @@ enum HotkeyStore {
     /// Set of modifier keyCodes the user pressed (e.g. [59] for Left Control, [54,58] for RCmd+LOpt)
     static var modifierKeyCodes: Set<Int> {
         get {
-            let arr = UserDefaults.standard.array(forKey: "hotkeyModKeyCodes") as? [Int] ?? [59]
+            let arr = UserDefaults.standard.array(forKey: "hotkeyModKeyCodes") as? [Int] ?? [63]
             return Set(arr)
         }
         set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: "hotkeyModKeyCodes") }

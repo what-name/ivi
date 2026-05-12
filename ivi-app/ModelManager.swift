@@ -35,33 +35,39 @@ final class ModelManager: ObservableObject {
         return dir
     }()
 
-    static let sttDir: URL = modelsDir.appendingPathComponent("parakeet-v3")
-    static let ttsDir: URL = modelsDir.appendingPathComponent("holler-6voice-v1-6bit")
+    static let sttDir: URL = modelsDir.appendingPathComponent("parakeet-v2")
+    static let ttsDir: URL = modelsDir.appendingPathComponent("holler-tts-0.6b-6bit")
 
-    static let sttSizeLabel = "460 MB"
+    static let sttSizeLabel = "443 MB"
     static let ttsSizeLabel = "1.7 GB"
 
-    private static let r2Base = "https://ivi-models.sentium.one"
-    private static let sttArchive = "\(r2Base)/parakeet-v3.tar.gz"
-    private static let ttsArchive = "\(r2Base)/holler-6voice-v1-6bit.tar.gz"
-
-    private static let sttExpectedBytes: Int64 = 480_000_000
-    private static let ttsExpectedBytes: Int64 = 1_800_000_000
+    private static let r2Base = "https://pub-46312efcd8dd4adaa2691e28cb85707b.r2.dev/release"
     private static let minimumDiskSpaceBytes: Int64 = 5_000_000_000
 
-    private var sttTask: URLSessionDownloadTask?
-    private var ttsTask: URLSessionDownloadTask?
-    private var sttDelegate: DownloadDelegate?
-    private var ttsDelegate: DownloadDelegate?
+    private var sttDownloadTask: Task<Void, Never>?
+    private var ttsDownloadTask: Task<Void, Never>?
 
-    private init() {
-        refreshState()
-    }
+    private init() { refreshState() }
+
+    private static let sttValidationFiles = [
+        "Preprocessor.mlmodelc/weights/weight.bin",
+        "Encoder.mlmodelc/weights/weight.bin",
+        "Decoder.mlmodelc/weights/weight.bin",
+        "JointDecision.mlmodelc/weights/weight.bin",
+        "parakeet_vocab.json",
+    ]
+
+    private static let ttsValidationFiles = [
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "speech_tokenizer/model.safetensors",
+    ]
 
     func refreshState() {
-        sttState = Self.isModelComplete(at: Self.sttDir, requiredFiles: Self.sttRequiredFiles)
+        sttState = Self.isModelComplete(at: Self.sttDir, requiredFiles: Self.sttValidationFiles)
             ? .downloaded : .notDownloaded
-        ttsState = Self.isModelComplete(at: Self.ttsDir, requiredFiles: Self.ttsRequiredFiles)
+        ttsState = Self.isModelComplete(at: Self.ttsDir, requiredFiles: Self.ttsValidationFiles)
             ? .downloaded : .notDownloaded
         log.info("Model state: STT=\(String(describing: self.sttState)), TTS=\(String(describing: self.ttsState))")
     }
@@ -88,13 +94,74 @@ final class ModelManager: ObservableObject {
         return nil
     }
 
+    // MARK: - File Manifests
+
+    private struct ModelFile {
+        let path: String
+        let size: Int64
+    }
+
+    private static let sttFiles: [ModelFile] = [
+        .init(path: "config.json", size: 3),
+        .init(path: "parakeet_vocab.json", size: 18_762),
+        .init(path: "Preprocessor.mlmodelc/analytics/coremldata.bin", size: 243),
+        .init(path: "Preprocessor.mlmodelc/coremldata.bin", size: 494),
+        .init(path: "Preprocessor.mlmodelc/metadata.json", size: 2_974),
+        .init(path: "Preprocessor.mlmodelc/model.mil", size: 27_166),
+        .init(path: "Preprocessor.mlmodelc/weights/weight.bin", size: 298_880),
+        .init(path: "Encoder.mlmodelc/analytics/coremldata.bin", size: 243),
+        .init(path: "Encoder.mlmodelc/coremldata.bin", size: 485),
+        .init(path: "Encoder.mlmodelc/metadata.json", size: 2_926),
+        .init(path: "Encoder.mlmodelc/model.mil", size: 959_769),
+        .init(path: "Encoder.mlmodelc/weights/weight.bin", size: 445_187_200),
+        .init(path: "Decoder.mlmodelc/analytics/coremldata.bin", size: 243),
+        .init(path: "Decoder.mlmodelc/coremldata.bin", size: 554),
+        .init(path: "Decoder.mlmodelc/metadata.json", size: 3_427),
+        .init(path: "Decoder.mlmodelc/model.mil", size: 13_106),
+        .init(path: "Decoder.mlmodelc/weights/weight.bin", size: 14_429_952),
+        .init(path: "JointDecision.mlmodelc/analytics/coremldata.bin", size: 243),
+        .init(path: "JointDecision.mlmodelc/coremldata.bin", size: 534),
+        .init(path: "JointDecision.mlmodelc/metadata.json", size: 2_936),
+        .init(path: "JointDecision.mlmodelc/model.mil", size: 9_722),
+        .init(path: "JointDecision.mlmodelc/weights/weight.bin", size: 3_453_388),
+    ]
+
+    private static let ttsFiles: [ModelFile] = [
+        .init(path: "config.json", size: 5_870),
+        .init(path: "generation_config.json", size: 245),
+        .init(path: "merges.txt", size: 1_671_839),
+        .init(path: "model.safetensors", size: 1_146_758_090),
+        .init(path: "model.safetensors.index.json", size: 71_447),
+        .init(path: "preprocessor_config.json", size: 127),
+        .init(path: "tokenizer.json", size: 4_762_740),
+        .init(path: "tokenizer_config.json", size: 7_344),
+        .init(path: "vocab.json", size: 2_776_833),
+        .init(path: "speech_tokenizer/config.json", size: 2_336),
+        .init(path: "speech_tokenizer/configuration.json", size: 76),
+        .init(path: "speech_tokenizer/model.safetensors", size: 682_293_092),
+        .init(path: "speech_tokenizer/preprocessor_config.json", size: 234),
+    ]
+
     // MARK: - Download
 
     func startDownloads() {
-        if case .notDownloaded = sttState { downloadModel(.stt) }
-        if case .failed = sttState { downloadModel(.stt) }
-        if case .notDownloaded = ttsState { downloadModel(.tts) }
-        if case .failed = ttsState { downloadModel(.tts) }
+        guard !isDownloading else { return }
+        let needsSTT: Bool
+        switch sttState {
+        case .notDownloaded, .failed: needsSTT = true
+        default: needsSTT = false
+        }
+        let needsTTS: Bool
+        switch ttsState {
+        case .notDownloaded, .failed: needsTTS = true
+        default: needsTTS = false
+        }
+
+        if needsSTT {
+            downloadModel(.stt, then: needsTTS ? .tts : nil)
+        } else if needsTTS {
+            downloadModel(.tts)
+        }
     }
 
     func retrySTT() { downloadModel(.stt) }
@@ -103,50 +170,116 @@ final class ModelManager: ObservableObject {
     private enum ModelKind {
         case stt, tts
         var label: String { self == .stt ? "STT" : "TTS" }
-        var archive: String { self == .stt ? ModelManager.sttArchive : ModelManager.ttsArchive }
         var targetDir: URL { self == .stt ? ModelManager.sttDir : ModelManager.ttsDir }
-        var expectedBytes: Int64 { self == .stt ? ModelManager.sttExpectedBytes : ModelManager.ttsExpectedBytes }
+        var remotePath: String { self == .stt ? "parakeet-v2" : "holler-tts-0.6b-6bit" }
+        var files: [ModelFile] { self == .stt ? ModelManager.sttFiles : ModelManager.ttsFiles }
+        var totalBytes: Int64 { files.reduce(0) { $0 + $1.size } }
     }
 
-    private func downloadModel(_ kind: ModelKind) {
+    private func downloadModel(_ kind: ModelKind, then next: ModelKind? = nil) {
+        switch kind {
+        case .stt: guard sttDownloadTask == nil else { return }
+        case .tts: guard ttsDownloadTask == nil else { return }
+        }
+
         setState(kind, .downloading(progress: 0))
 
-        let delegate = DownloadDelegate(
-            expectedBytes: kind.expectedBytes,
-            targetDir: kind.targetDir,
-            label: kind.label
-        ) { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success:
+        let task = Task.detached(priority: .utility) {
+            do {
+                try await Self.downloadAllFiles(kind: kind) { progress in
+                    Task { @MainActor in
+                        self.setState(kind, .downloading(progress: progress))
+                    }
+                }
+                await MainActor.run {
+                    self.clearTask(kind)
                     self.setState(kind, .downloaded)
                     log.info("\(kind.label) model download complete")
-                case .failure(let error):
+                    if let next { self.downloadModel(next) }
+                }
+            } catch {
+                await MainActor.run {
+                    self.clearTask(kind)
                     self.setState(kind, .failed(error.localizedDescription))
                     log.error("\(kind.label) download failed: \(error.localizedDescription)")
+                    if let next { self.downloadModel(next) }
                 }
-            }
-        }
-        delegate.onProgress = { [weak self] progress in
-            Task { @MainActor in
-                self?.setState(kind, .downloading(progress: progress))
             }
         }
 
         switch kind {
-        case .stt:
-            sttDelegate = delegate
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            sttTask = session.downloadTask(with: URL(string: kind.archive)!)
-            sttTask?.resume()
-        case .tts:
-            ttsDelegate = delegate
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            ttsTask = session.downloadTask(with: URL(string: kind.archive)!)
-            ttsTask?.resume()
+        case .stt: sttDownloadTask = task
+        case .tts: ttsDownloadTask = task
         }
-        log.info("Starting \(kind.label) download from \(kind.archive)")
+        log.info("Starting \(kind.label) download (\(kind.files.count) files, \(kind.totalBytes / 1_000_000) MB)")
+    }
+
+    private func clearTask(_ kind: ModelKind) {
+        switch kind {
+        case .stt: sttDownloadTask = nil
+        case .tts: ttsDownloadTask = nil
+        }
+    }
+
+    /// Download all files for a model using a single shared URLSession.
+    private nonisolated static func downloadAllFiles(
+        kind: ModelKind,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let fm = FileManager.default
+        let targetDir = kind.targetDir
+        let totalBytes = kind.totalBytes
+        var completedBytes: Int64 = 0
+        var lastReportedPercent = -1
+
+        let delegate = ProgressDelegate()
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+        for file in kind.files {
+            let localPath = targetDir.appendingPathComponent(file.path)
+            try fm.createDirectory(at: localPath.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+            // Skip already-downloaded files
+            if fm.fileExists(atPath: localPath.path),
+               let attrs = try? fm.attributesOfItem(atPath: localPath.path),
+               let size = attrs[.size] as? Int64, size > 0 {
+                completedBytes += size
+                let pct = Int(Double(completedBytes) / Double(totalBytes) * 100)
+                if pct != lastReportedPercent { lastReportedPercent = pct; onProgress(Double(completedBytes) / Double(totalBytes)) }
+                continue
+            }
+
+            let remoteURL = URL(string: "\(r2Base)/\(kind.remotePath)/\(file.path)")!
+            let baseCompleted = completedBytes
+
+            // Set up per-file progress reporting (throttled to 1% of total)
+            delegate.onProgress = { bytesWritten in
+                let current = baseCompleted + bytesWritten
+                let pct = Int(Double(current) / Double(totalBytes) * 100)
+                if pct != lastReportedPercent {
+                    lastReportedPercent = pct
+                    onProgress(Double(current) / Double(totalBytes))
+                }
+            }
+
+            // Download via continuation — delegate drives completion
+            let tempURL: URL = try await withCheckedThrowingContinuation { continuation in
+                delegate.continuation = continuation
+                session.downloadTask(with: remoteURL).resume()
+            }
+
+            // Move to final location
+            if fm.fileExists(atPath: localPath.path) { try fm.removeItem(at: localPath) }
+            try fm.moveItem(at: tempURL, to: localPath)
+
+            let actualSize = (try? fm.attributesOfItem(atPath: localPath.path))?[.size] as? Int64 ?? file.size
+            completedBytes = baseCompleted + actualSize
+        }
+
+        onProgress(1.0)
     }
 
     private func setState(_ kind: ModelKind, _ state: ModelState) {
@@ -158,101 +291,61 @@ final class ModelManager: ObservableObject {
 
     // MARK: - Validation
 
-    private static let sttRequiredFiles = [
-        "Preprocessor.mlmodelc",
-        "Encoder.mlmodelc",
-        "Decoder.mlmodelc",
-        "JointDecision.mlmodelc",
-        "parakeet_vocab.json",
-    ]
-
-    private static let ttsRequiredFiles = [
-        "config.json",
-        "model.safetensors",
-        "tokenizer.json",
-        "speech_tokenizer/config.json",
-        "speech_tokenizer/model.safetensors",
-    ]
-
     private static func isModelComplete(at dir: URL, requiredFiles: [String]) -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: dir.path) else { return false }
         for file in requiredFiles {
-            let path = dir.appendingPathComponent(file).path
-            guard fm.fileExists(atPath: path) else { return false }
+            guard fm.fileExists(atPath: dir.appendingPathComponent(file).path) else { return false }
         }
         return true
     }
 }
 
-// MARK: - Download Delegate
+// MARK: - Shared Download Delegate
 
-private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
-    let expectedBytes: Int64
-    let targetDir: URL
-    let label: String
-    let completion: (Result<Void, Error>) -> Void
-    var onProgress: ((Double) -> Void)?
-    private var didComplete = false
-    private var lastReportedPercent = -1
+/// Single delegate reused across all file downloads within one model.
+/// Reusing one URLSession + delegate keeps the TCP/TLS connection alive.
+/// Properties are guarded by a lock since URLSession callbacks fire on its
+/// own serial queue while the async download loop sets them from a Task thread.
+private final class ProgressDelegate: NSObject, URLSessionDownloadDelegate {
+    private let lock = NSLock()
+    private var _onProgress: ((_ bytesWritten: Int64) -> Void)?
+    private var _continuation: CheckedContinuation<URL, Error>?
 
-    init(expectedBytes: Int64, targetDir: URL, label: String, completion: @escaping (Result<Void, Error>) -> Void) {
-        self.expectedBytes = expectedBytes
-        self.targetDir = targetDir
-        self.label = label
-        self.completion = completion
+    var onProgress: ((_ bytesWritten: Int64) -> Void)? {
+        get { lock.withLock { _onProgress } }
+        set { lock.withLock { _onProgress = newValue } }
     }
 
-    private func complete(_ result: Result<Void, Error>) {
-        guard !didComplete else { return }
-        didComplete = true
-        completion(result)
+    var continuation: CheckedContinuation<URL, Error>? {
+        get { lock.withLock { _continuation } }
+        set { lock.withLock { _continuation = newValue } }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        do {
-            let fm = FileManager.default
-
-            if fm.fileExists(atPath: targetDir.path) {
-                try fm.removeItem(at: targetDir)
-            }
-            try fm.createDirectory(at: targetDir.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-            let extractDir = targetDir.deletingLastPathComponent()
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-            process.arguments = ["xzf", location.path, "-C", extractDir.path]
-            try process.run()
-            process.waitUntilExit()
-
-            guard process.terminationStatus == 0 else {
-                throw NSError(domain: "ModelManager", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "tar extraction failed with exit code \(process.terminationStatus)"
-                ])
-            }
-
-            log.info("\(self.label) model extracted to \(self.targetDir.path)")
-            complete(.success(()))
-        } catch {
-            log.error("\(self.label) extraction failed: \(error.localizedDescription)")
-            complete(.failure(error))
+    private func takeContinuation() -> CheckedContinuation<URL, Error>? {
+        lock.withLock {
+            let c = _continuation
+            _continuation = nil
+            return c
         }
-        session.invalidateAndCancel()
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
-        let progress = min(1.0, Double(totalBytesWritten) / Double(expected))
-        let percent = Int(progress * 100)
-        guard percent != lastReportedPercent else { return }
-        lastReportedPercent = percent
-        onProgress?(progress)
+        lock.withLock { _onProgress }?(totalBytesWritten)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.moveItem(at: location, to: tmp)
+            takeContinuation()?.resume(returning: tmp)
+        } catch {
+            takeContinuation()?.resume(throwing: error)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            log.error("\(self.label) download error: \(error.localizedDescription)")
-            complete(.failure(error))
-        }
+        guard let error else { return }
+        takeContinuation()?.resume(throwing: error)
     }
 }
