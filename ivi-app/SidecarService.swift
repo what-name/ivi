@@ -39,6 +39,9 @@ final class SidecarService: ObservableObject {
 
     /// Track in-flight request so we can cancel it before sending a new one
     private var currentTask: Task<Void, Never>?
+    /// Monotonic counter — incremented on each sendMessage so stale SSE events
+    /// from interrupted/cancelled turns are silently dropped.
+    private var messageGeneration: UInt64 = 0
 
     private init() {
         iviLog("SidecarService initialized (HTTP mode)")
@@ -73,18 +76,22 @@ final class SidecarService: ObservableObject {
 
         // Cancel any in-flight request first — prevents concurrent session corruption
         currentTask?.cancel()
+        messageGeneration &+= 1
+        let generation = messageGeneration
 
         // Fire HTTP POST on a background task — stream SSE response back to main
         currentTask = Task.detached(priority: .userInitiated) {
             await self.doHTTPSend(content, screenContext: screenContext,
                                   screenFingerprint: screenFingerprint, cursorContext: cursorContext,
-                                  systemState: systemState, systemStateFingerprint: systemStateFingerprint)
+                                  systemState: systemState, systemStateFingerprint: systemStateFingerprint,
+                                  generation: generation)
         }
     }
 
     private func doHTTPSend(_ content: String, screenContext: String? = nil,
                             screenFingerprint: String? = nil, cursorContext: String? = nil,
-                            systemState: String? = nil, systemStateFingerprint: String? = nil) async {
+                            systemState: String? = nil, systemStateFingerprint: String? = nil,
+                            generation: UInt64) async {
         let url = sidecarBase.appendingPathComponent("message")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -127,7 +134,7 @@ final class SidecarService: ObservableObject {
                             let lineStr = String(line)
                             if lineStr.hasPrefix("data: ") {
                                 let jsonStr = String(lineStr.dropFirst(6))
-                                await self.processSSEData(jsonStr)
+                                await self.processSSEData(jsonStr, generation: generation)
                             }
                         }
                     }
@@ -141,7 +148,7 @@ final class SidecarService: ObservableObject {
                     let lineStr = String(line)
                     if lineStr.hasPrefix("data: ") {
                         let jsonStr = String(lineStr.dropFirst(6))
-                        await self.processSSEData(jsonStr)
+                        await self.processSSEData(jsonStr, generation: generation)
                     }
                 }
             }
@@ -151,12 +158,16 @@ final class SidecarService: ObservableObject {
         }
     }
 
-    private func processSSEData(_ jsonStr: String) async {
+    private func processSSEData(_ jsonStr: String, generation: UInt64) async {
         guard let data = jsonStr.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else { return }
 
         await MainActor.run {
+            guard generation == self.messageGeneration else {
+                iviLog("SSE \(type) SKIPPED — stale generation \(generation) (current: \(self.messageGeneration))")
+                return
+            }
             switch type {
             case "text":
                 if let content = json["content"] as? String {

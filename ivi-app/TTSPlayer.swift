@@ -256,7 +256,7 @@ final class TTSPlayer {
             flush.frameLength = flushFrames
             memset(flush.floatChannelData![0], 0, Int(flushFrames) * 4)
             playerNode.scheduleBuffer(flush, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                self?.queue.sync {
+                self?.queue.async {
                     self?.isPlaying = false
                     self?.scheduledSamples = 0
                     self?.scheduleCount = 0

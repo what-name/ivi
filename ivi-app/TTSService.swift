@@ -135,6 +135,7 @@ final class TTSService: ObservableObject {
 
         if currentSession == nil && audioConsumerTask == nil {
             isCancelled = false
+            flushRequested = false
             isSpeaking = true
             ttsLog("Starting TTS session")
             audioConsumerTask = Task { [weak self] in
@@ -171,7 +172,6 @@ final class TTSService: ObservableObject {
 
     /// Cancel everything — stop audio, discard buffered text.
     func cancel() {
-        let wasActive = currentSession != nil || audioConsumerTask != nil
         isCancelled = true
         flushRequested = false
         currentSession?.cancel()
@@ -180,10 +180,7 @@ final class TTSService: ObservableObject {
         audioConsumerTask = nil
         pendingTokens.removeAll()
         debugSentences.removeAll()
-        if wasActive {
-            TTSPlayer.shared.stop()
-            ttsLog("TTS cancelled (interrupted)")
-        }
+        TTSPlayer.shared.stop()
         isSpeaking = false
     }
 
