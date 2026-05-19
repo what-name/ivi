@@ -404,6 +404,7 @@ function spawnCli() {
         IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
         SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
         SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || "",
+        MAX_THINKING_TOKENS: "2048",
         // If no Claude subscription, route LLM calls through our proxy
         ...(useProxy
           ? {
