@@ -4,29 +4,80 @@ import ServiceManagement
 // MARK: - Settings Root
 
 struct SettingsView: View {
-    var body: some View {
-        TabView {
-            GeneralSettingsTab()
-                .tabItem {
-                    Label("General", systemImage: "gearshape")
-                }
-
-            ModelsSettingsTab()
-                .tabItem {
-                    Label("Models", systemImage: "arrow.down.circle")
-                }
-
-            PermissionsSettingsTab()
-                .tabItem {
-                    Label("Permissions", systemImage: "lock.shield")
-                }
-
-            AboutSettingsTab()
-                .tabItem {
-                    Label("About", systemImage: "info.circle")
-                }
+    enum Tab: String, CaseIterable, Identifiable {
+        case general, models, permissions, about
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .general: return "General"
+            case .models: return "Models"
+            case .permissions: return "Permissions"
+            case .about: return "About"
+            }
         }
-        .frame(width: 480, height: 360)
+        var icon: String {
+            switch self {
+            case .general: return "gearshape"
+            case .models: return "arrow.down.circle"
+            case .permissions: return "lock.shield"
+            case .about: return "info.circle"
+            }
+        }
+    }
+
+    @State private var selected: Tab = .general
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(Tab.allCases) { tab in
+                    TabButton(tab: tab, isSelected: selected == tab) {
+                        selected = tab
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+
+            Divider()
+
+            Group {
+                switch selected {
+                case .general: GeneralSettingsTab()
+                case .models: ModelsSettingsTab()
+                case .permissions: PermissionsSettingsTab()
+                case .about: AboutSettingsTab()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 520, height: 420)
+    }
+}
+
+private struct TabButton: View {
+    let tab: SettingsView.Tab
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 20, weight: .regular))
+                Text(tab.label)
+                    .font(.system(size: 11))
+            }
+            .frame(width: 72, height: 52)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? Color.primary.opacity(0.12) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -34,6 +85,7 @@ struct SettingsView: View {
 
 struct GeneralSettingsTab: View {
     @AppStorage("launchAtLogin") private var launchAtLogin = false
+    @AppStorage("speakAloud") private var speakAloud = true
 
     var body: some View {
         Form {
@@ -41,6 +93,16 @@ struct GeneralSettingsTab: View {
                 HotkeyRecorderRow()
             } header: {
                 Text("Hotkey")
+            }
+
+            Section {
+                Toggle("Speak responses aloud", isOn: $speakAloud)
+            } header: {
+                Text("Voice Output")
+            } footer: {
+                Text("When off, voice prompts still work — ivi just won't talk back.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {

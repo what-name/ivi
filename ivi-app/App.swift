@@ -10,9 +10,30 @@ struct iviApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
+        // Hijack the system Settings scene so Cmd+, opens our custom window
+        // instead of the SwiftUI one (which inherits a window level that gets
+        // tangled with the notch panel's NSApp.hide() dismissal).
         Settings {
-            SettingsView()
+            SettingsRedirector()
         }
+    }
+}
+
+/// Empty SwiftUI view that, when the system tries to show the Settings scene,
+/// closes its window and opens our custom NSWindow instead.
+struct SettingsRedirector: View {
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .onAppear {
+                DispatchQueue.main.async {
+                    // Find and close the SwiftUI-created Settings window
+                    for window in NSApp.windows where window.identifier?.rawValue.contains("Settings") == true || window.title == "Settings" {
+                        window.close()
+                    }
+                    AppDelegate.shared?.openSettings()
+                }
+            }
     }
 }
 
@@ -28,6 +49,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+
+        // Register defaults so non-@AppStorage callers see the right value before first toggle.
+        UserDefaults.standard.register(defaults: ["speakAloud": true])
 
         let step = OnboardingStep.current
         logger.info("applicationDidFinishLaunching — onboarding step: \(step.rawValue), isComplete: \(OnboardingStep.isComplete)")
@@ -584,8 +608,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         controlDownTime = Date()
         NotchState.shared.startScreenCapture()
         NotchManager.shared.showPassive()
-        TTSService.shared.preload()
-        TTSPlayer.shared.warmUp()
+        if UserDefaults.standard.bool(forKey: "speakAloud") {
+            TTSService.shared.preload()
+            TTSPlayer.shared.warmUp()
+        }
 
         // Schedule a commit: if still held at +minimumKeyTime, start the mic
         // and flip the recording UI. Cancelled on keyUp if the user releases
@@ -719,7 +745,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -729,6 +755,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
+        window.canHide = false  // Notch dismissal calls NSApp.hide() — keep settings independent
+        window.level = .normal
+        window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         settingsWindow = window

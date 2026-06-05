@@ -62,7 +62,7 @@ class NotchState: ObservableObject {
                     self.streamingText += "\n\n"
                 }
                 self.streamingText += token
-                if self.lastInputWasVoice {
+                if self.lastInputWasVoice && UserDefaults.standard.bool(forKey: "speakAloud") {
                     TTSService.shared.feedToken(token)
                 }
             }
@@ -81,7 +81,9 @@ class NotchState: ObservableObject {
                     ))
                 }
                 if self.lastInputWasVoice {
-                    TTSService.shared.flush()
+                    if UserDefaults.standard.bool(forKey: "speakAloud") {
+                        TTSService.shared.flush()
+                    }
                     self.lastInputWasVoice = false
                 }
                 self.streamingText = ""
