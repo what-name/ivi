@@ -358,7 +358,7 @@ function spawnCli() {
       CLI_PATH,
       "--print",
       "--model",
-      "claude-haiku-4-5",
+      "claude-opus-4-7",
       "--effort",
       "low",
       "--setting-sources",
@@ -875,7 +875,7 @@ async function processMessage(
               try {
                 const elapsed = Date.now() - turnStart;
                 const sid = msg.session_id || cliSessionId;
-                insertTurn.run(sid, 0, 0, elapsed, 0, 0, 0, 0, 0, 0, 0, 0, "ttft_exhausted", "claude-haiku-4-5", "low");
+                insertTurn.run(sid, 0, 0, elapsed, 0, 0, 0, 0, 0, 0, 0, 0, "ttft_exhausted", "claude-opus-4-7", "low");
                 const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
                 const tid = turnId?.id;
                 insertEvent.run(tid, sid, "user", content, null);
@@ -1002,7 +1002,7 @@ async function processMessage(
               tokPerSec,
               msg.num_turns || 1,
               msg.stop_reason || "",
-              "claude-haiku-4-5",
+              "claude-opus-4-7",
               "low",
             );
             const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
