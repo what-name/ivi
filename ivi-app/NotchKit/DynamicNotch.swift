@@ -11,6 +11,7 @@ import SwiftUI
 
 // MARK: - DynamicNotch
 
+@MainActor
 final class DynamicNotch<Expanded, CompactLeading, CompactTrailing>: ObservableObject, DynamicNotchControllable where Expanded: View, CompactLeading: View, CompactTrailing: View {
     var windowController: NSWindowController?
 
@@ -71,7 +72,7 @@ final class DynamicNotch<Expanded, CompactLeading, CompactTrailing>: ObservableO
     }
 
     private func observeScreenParameters() {
-        Task {
+        Task { @MainActor in
             let sequence = NotificationCenter.default.notifications(named: NSApplication.didChangeScreenParametersNotification)
             for await _ in sequence.map(\.name) {
                 if let screen = NSScreen.screens.first {

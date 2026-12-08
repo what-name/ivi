@@ -159,12 +159,19 @@ final class VoiceManager: ObservableObject {
     /// Returns true if recording actually started, false if blocked.
     @discardableResult
     func startRecording() -> Bool {
+        if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+            voiceLog("startRecording BLOCKED — microphone permission not granted")
+            isVoiceLoading = true
+            return false
+        }
         if !isModelLoaded {
             voiceLog("startRecording BLOCKED — models not loaded")
             isVoiceLoading = true
             return false
         }
-        TTSService.shared.preload()
+        if ModelManager.shared.ttsState == .downloaded {
+            TTSService.shared.preload()
+        }
 
         if isRecording {
             voiceLog("startRecording — isRecording stuck true, force-resetting")

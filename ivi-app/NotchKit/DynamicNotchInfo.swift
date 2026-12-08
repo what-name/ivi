@@ -9,6 +9,7 @@ import SwiftUI
 
 // MARK: DynamicNotchInfo
 
+@MainActor
 final class DynamicNotchInfo: ObservableObject, DynamicNotchControllable {
     var internalDynamicNotch: DynamicNotch<InfoView, CompactLeadingView, CompactTrailingView>!
 

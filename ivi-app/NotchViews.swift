@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // MARK: - ARC Raiders Palette
@@ -34,6 +35,7 @@ private let cardFill: Color = Color(hex: 0x141217)
 struct NotchExpandedView: View {
     @ObservedObject private var state = NotchState.shared
     @ObservedObject private var voice = VoiceManager.shared
+    @ObservedObject private var models = ModelManager.shared
     @FocusState private var isInputFocused: Bool
 
     private let viewWidth: CGFloat = 410
@@ -80,7 +82,12 @@ struct NotchExpandedView: View {
 
     @ViewBuilder
     private var belowContent: some View {
-        if showThinking {
+        if voice.isVoiceLoading {
+            ThinkingTicker(line: voiceStatusLine)
+                .padding(.horizontal, Self.horizontalInset + 4)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+        } else if showThinking {
             ThinkingTicker(line: currentActivityLine)
                 .padding(.horizontal, Self.horizontalInset + 4)
                 .padding(.top, 6)
@@ -93,6 +100,20 @@ struct NotchExpandedView: View {
                 .padding(.bottom, 6)
         } else {
             Color.clear.frame(height: 6)
+        }
+    }
+
+    private var voiceStatusLine: String {
+        if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+            return "microphone off — grant in Settings → Permissions"
+        }
+        switch models.sttState {
+        case .downloading(let progress):
+            return "downloading voice model (\(Int(progress * 100))%)…"
+        case .downloaded:
+            return "loading voice model…"
+        case .notDownloaded, .failed:
+            return "voice not downloaded — Settings → Models"
         }
     }
 

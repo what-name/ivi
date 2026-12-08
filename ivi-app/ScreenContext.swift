@@ -49,12 +49,58 @@ extension AXUIElement {
     }
 }
 
+// MARK: - Main-thread AppKit snapshot
+
+/// Captures AppKit state (`NSScreen`, `NSEvent`) on the main actor so
+/// `ScreenContext.capture()` never touches AppKit from a background thread.
+struct MainThreadDisplaySnapshot: Sendable {
+    struct DisplayInfo: Sendable {
+        let tag: String
+        let localizedName: String
+        let isBuiltin: Bool
+        let width: Int
+        let height: Int
+        let quartzFrame: CGRect
+    }
+
+    let mouseLocation: CGPoint
+    let primaryScreenHeight: CGFloat
+    let displays: [DisplayInfo]
+
+    @MainActor
+    static func capture() -> MainThreadDisplaySnapshot {
+        let screens = NSScreen.screens
+        let primaryMaxY = screens.first?.frame.maxY ?? 0
+        let primaryHeight = screens.first?.frame.height ?? 0
+        var displays: [DisplayInfo] = []
+        for (i, screen) in screens.enumerated() {
+            let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
+            let isBuiltin = CGDisplayIsBuiltin(id) != 0
+            let f = screen.frame
+            displays.append(DisplayInfo(
+                tag: "d\(i + 1)",
+                localizedName: screen.localizedName,
+                isBuiltin: isBuiltin,
+                width: Int(f.width),
+                height: Int(f.height),
+                quartzFrame: CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)
+            ))
+        }
+        return MainThreadDisplaySnapshot(
+            mouseLocation: NSEvent.mouseLocation,
+            primaryScreenHeight: primaryHeight,
+            displays: displays
+        )
+    }
+}
+
 // MARK: - Main entry point
 
 enum ScreenContext {
 
-    /// Capture the current screen context. Safe to call from any thread.
-    static func capture() -> ScreenCaptureResult? {
+    /// Capture the current screen context. Safe to call from a background thread
+    /// when given a `MainThreadDisplaySnapshot` captured on `@MainActor`.
+    static func capture(snapshot: MainThreadDisplaySnapshot) -> ScreenCaptureResult? {
         guard AXIsProcessTrusted() else { return nil }
 
         let start = CFAbsoluteTimeGetCurrent()
@@ -87,7 +133,7 @@ enum ScreenContext {
         }
 
         // Cursor context
-        let cursorContext = getCursorContext()
+        let cursorContext = getCursorContext(snapshot: snapshot)
 
         // Find web area
         let webArea = findFirst(root: window, role: "AXWebArea")
@@ -167,7 +213,7 @@ enum ScreenContext {
         let elapsed = (CFAbsoluteTimeGetCurrent() - start) * 1000
         iviSwiftLog("Screen capture: \(context.count) chars, ~\(context.count / 4) tokens, app=\(target.name) (\(String(format: "%.0f", elapsed))ms)")
 
-        let (sysState, sysFp) = captureSystemState()
+        let (sysState, sysFp) = captureSystemState(snapshot: snapshot)
         return ScreenCaptureResult(context: context, fingerprint: fingerprint, cursorContext: cursorContext,
                                    systemState: sysState, systemStateFingerprint: sysFp)
     }
@@ -225,24 +271,14 @@ enum ScreenContext {
 
     // MARK: - System state (displays + running apps)
 
-    private static func captureSystemState() -> (state: String, fingerprint: String) {
+    private static func captureSystemState(snapshot: MainThreadDisplaySnapshot) -> (state: String, fingerprint: String) {
         var lines: [String] = []
 
-        // Displays
-        struct DisplaySlot {
-            let tag: String
-            let quartzFrame: CGRect
-        }
-        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 0
-        var displays: [DisplaySlot] = []
-        for (i, screen) in NSScreen.screens.enumerated() {
-            let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
-            let isBuiltin = CGDisplayIsBuiltin(id) != 0
-            let tag = "d\(i + 1)"
-            let kind = isBuiltin ? "built-in" : "external"
-            lines.append("\(tag) \(screen.localizedName) \(kind) \(Int(screen.frame.width))x\(Int(screen.frame.height))")
-            let f = screen.frame
-            displays.append(DisplaySlot(tag: tag, quartzFrame: CGRect(x: f.minX, y: primaryMaxY - f.maxY, width: f.width, height: f.height)))
+        // Displays (pre-captured on main thread)
+        let displays = snapshot.displays
+        for d in displays {
+            let kind = d.isBuiltin ? "built-in" : "external"
+            lines.append("\(d.tag) \(d.localizedName) \(kind) \(d.width)x\(d.height)")
         }
 
         // Windows via CGWindowList (same source as ivi-system window list)
@@ -284,7 +320,7 @@ enum ScreenContext {
         }
 
         let state = lines.joined(separator: "\n")
-        let fingerprint = "\(windowLines.joined(separator: "|"))|\(allApps.joined(separator: ","))|\(NSScreen.screens.count)"
+        let fingerprint = "\(windowLines.joined(separator: "|"))|\(allApps.joined(separator: ","))|\(displays.count)"
         return (state, fingerprint)
     }
 
@@ -397,13 +433,41 @@ enum ScreenContext {
 
     // MARK: - Cursor context
 
-    private static func getCursorContext() -> String? {
-        let mouse = NSEvent.mouseLocation
+    /// True if the topmost visible window at the given Quartz point belongs to ivi itself.
+    /// Checking this BEFORE calling `AXUIElementCopyElementAtPosition` prevents macOS
+    /// Accessibility from hitting ivi's own SwiftUI/AppKit windows on a background thread
+    /// (which throws `NSWindow geometry should only be modified on the main thread` and
+    /// can deadlock SwiftUI's `UpdateGroup` lock).
+    private static func isCursorOverOwnWindow(axPoint: CGPoint, ownPID: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for w in list {
+            if let alpha = w[kCGWindowAlpha as String] as? CGFloat, alpha == 0 { continue }
+            guard let bounds = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = bounds["X"], let y = bounds["Y"],
+                  let width = bounds["Width"], let height = bounds["Height"],
+                  width > 1, height > 1 else { continue }
+            let rect = CGRect(x: x, y: y, width: width, height: height)
+            if rect.contains(axPoint) {
+                let pid = w[kCGWindowOwnerPID as String] as? pid_t ?? -1
+                return pid == ownPID
+            }
+        }
+        return false
+    }
+
+    private static func getCursorContext(snapshot: MainThreadDisplaySnapshot) -> String? {
+        guard snapshot.primaryScreenHeight > 0 else { return nil }
+        let mouse = snapshot.mouseLocation
         // AX uses top-left origin; NSEvent uses bottom-left. Flip Y using primary screen height.
-        // NSScreen.screens[0] is always the primary screen (menu bar screen).
-        guard let primaryScreen = NSScreen.screens.first else { return nil }
         let axX = Float(mouse.x)
-        let axY = Float(primaryScreen.frame.height - mouse.y)
+        let axY = Float(snapshot.primaryScreenHeight - mouse.y)
+
+        let iviPID = ProcessInfo.processInfo.processIdentifier
+        if isCursorOverOwnWindow(axPoint: CGPoint(x: CGFloat(axX), y: CGFloat(axY)), ownPID: iviPID) {
+            return nil
+        }
 
         let systemWide = AXUIElementCreateSystemWide()
         var element: AXUIElement?
@@ -411,7 +475,6 @@ enum ScreenContext {
         guard result == .success, let el = element else { return nil }
 
         // Walk up to find the app this element belongs to
-        let iviPID = ProcessInfo.processInfo.processIdentifier
         var cursorAppName: String? = nil
         var checkEl: AXUIElement? = el
         for _ in 0..<50 {

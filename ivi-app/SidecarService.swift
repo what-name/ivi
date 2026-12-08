@@ -28,7 +28,7 @@ private func iviLog(_ message: String) {
 final class SidecarService: ObservableObject {
     static let shared = SidecarService()
 
-    private let sidecarBase = URL(string: "http://localhost:52945")!
+    private let sidecarBase = URL(string: "http://127.0.0.1:52945")!
     @Published var isConnected = false
 
     var onToken: ((String) -> Void)?

@@ -230,10 +230,11 @@ final class TTSService: ObservableObject {
                 TTSPlayer.shared.finishTurn()
             }
 
-            if !allSamples.isEmpty {
+            // Debug WAV dumps are opt-in: defaults write com.cortex.ivi ttsDebugAudio -bool true
+            if !allSamples.isEmpty, UserDefaults.standard.bool(forKey: "ttsDebugAudio") {
                 Self.saveDebugAudio(samples: allSamples, text: self.debugSentences.joined(separator: " | "))
-                self.debugSentences.removeAll()
             }
+            self.debugSentences.removeAll()
         } catch {
             ttsLog("TTS session error: \(error)")
         }

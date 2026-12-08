@@ -195,6 +195,10 @@ final class ModelManager: ObservableObject {
                     self.clearTask(kind)
                     self.setState(kind, .downloaded)
                     log.info("\(kind.label) model download complete")
+                    if kind == .stt {
+                        VoiceManager.shared.loadModels()
+                        VoiceManager.shared.warmUp()
+                    }
                     if let next { self.downloadModel(next) }
                 }
             } catch {

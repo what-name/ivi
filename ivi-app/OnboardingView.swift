@@ -8,6 +8,7 @@ enum OnboardingStep: String, CaseIterable {
     case welcome
     case permissions
     case downloads
+    case tryHotkey
     case done
 
     static var current: OnboardingStep {
@@ -26,11 +27,16 @@ enum OnboardingStep: String, CaseIterable {
     }
 
     var index: Int {
-        Self.allCases.firstIndex(of: self)!
+        switch self {
+        case .welcome: return 0
+        case .permissions: return 1
+        case .downloads: return 2
+        case .tryHotkey, .done: return 3
+        }
     }
 
     var progress: Double {
-        Double(index) / Double(Self.allCases.count - 1)
+        Double(index) / 3.0
     }
 }
 
@@ -75,11 +81,12 @@ struct OnboardingView: View {
                 case .permissions:
                     PermissionsStep(onContinue: {
                         AppDelegate.shared?.setupEventTap()
+                        AppDelegate.shared?.launchSidecar()
                         advance(to: .downloads)
                     })
                 case .downloads:
-                    DownloadsStep(onContinue: { advance(to: .done) })
-                case .done:
+                    DownloadsStep(onContinue: { advance(to: .tryHotkey) })
+                case .tryHotkey, .done:
                     DoneStep(onFinish: {
                         OnboardingStep.current = .done
                         onComplete()
@@ -95,11 +102,6 @@ struct OnboardingView: View {
         .background(Color(white: 0.08))
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
-        .onAppear {
-            if ModelManager.checkDiskSpace() == nil {
-                ModelManager.shared.startDownloads()
-            }
-        }
     }
 
     private func advance(to next: OnboardingStep) {
@@ -432,7 +434,7 @@ private struct PermissionsStep: View {
     let onContinue: () -> Void
 
     private var requiredGranted: Bool {
-        accessibilityGranted && microphoneGranted
+        accessibilityGranted
     }
 
     var body: some View {
@@ -454,7 +456,6 @@ private struct PermissionsStep: View {
                     name: "Accessibility",
                     description: "Global hotkey and reading screen content",
                     granted: accessibilityGranted,
-                    required: true,
                     action: {
                         permissionController.authorize(
                             pane: .accessibility,
@@ -470,9 +471,9 @@ private struct PermissionsStep: View {
                 OnboardingPermissionRow(
                     icon: "mic.fill",
                     name: "Microphone",
-                    description: "Voice input when you hold the hotkey",
+                    description: "Optional — for push-to-talk voice input",
                     granted: microphoneGranted,
-                    required: true,
+                    badge: "optional",
                     action: {
                         let status = AVCaptureDevice.authorizationStatus(for: .audio)
                         if status == .notDetermined {
@@ -496,7 +497,7 @@ private struct PermissionsStep: View {
                     name: "Full Disk Access",
                     description: "Read files and help with your documents",
                     granted: fullDiskAccessGranted,
-                    required: false,
+                    badge: "recommended",
                     action: {
                         permissionController.authorize(
                             pane: .fullDiskAccess,
@@ -525,6 +526,7 @@ private struct PermissionsStep: View {
                 .padding(.bottom, 48)
         }
         .onAppear { checkPermissions() }
+        .onDisappear { permissionController.closePanel() }
         .onReceive(timer) { _ in checkPermissions() }
     }
 
@@ -534,6 +536,10 @@ private struct PermissionsStep: View {
         fullDiskAccessGranted = FileManager.default.isReadableFile(
             atPath: "\(NSHomeDirectory())/Library/Safari/Bookmarks.plist"
         )
+        if (permissionController.currentPane == .accessibility && accessibilityGranted)
+            || (permissionController.currentPane == .fullDiskAccess && fullDiskAccessGranted) {
+            permissionController.closePanel(returnToPreviousApp: true)
+        }
     }
 }
 
@@ -542,7 +548,7 @@ private struct OnboardingPermissionRow: View {
     let name: String
     let description: String
     let granted: Bool
-    var required: Bool = true
+    var badge: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -557,8 +563,8 @@ private struct OnboardingPermissionRow: View {
                     Text(name)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white)
-                    if !required {
-                        Text("recommended")
+                    if let badge {
+                        Text(badge)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.3))
                             .padding(.horizontal, 6)
@@ -611,11 +617,11 @@ private struct DownloadsStep: View {
         VStack(spacing: 0) {
             Spacer()
 
-            Text("Speech Models")
+            Text("Voice Mode")
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(.white)
 
-            Text("Downloading models so ivi can listen and talk.\nThis may take a few minutes.")
+            Text("Optional local speech models (~2.1 GB) to talk with ivi.\nTyping works without them — you can download later in Settings.")
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.5))
                 .multilineTextAlignment(.center)
@@ -674,23 +680,43 @@ private struct DownloadsStep: View {
             Spacer()
 
             if diskError != nil {
-                PillButton(title: "Check Again", action: {
-                    diskError = nil
-                    startDownloadsIfNeeded()
-                })
-                .padding(.bottom, 48)
-            } else {
+                VStack(spacing: 10) {
+                    PillButton(title: "Check Again", action: {
+                        diskError = nil
+                        startDownloadsIfNeeded()
+                    })
+
+                    Button("Skip for now", action: onContinue)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                }
+                .padding(.bottom, 36)
+            } else if models.allDownloaded || models.isDownloading {
                 VStack(spacing: 10) {
                     PillButton(title: "Continue", action: onContinue)
 
-                    Text("Downloads will continue in the background")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.3))
+                    if models.isDownloading {
+                        Text("Downloads will continue in the background")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.white.opacity(0.3))
+                    }
                 }
                 .padding(.bottom, 40)
+            } else {
+                VStack(spacing: 12) {
+                    PillButton(title: "Download Voice Models", icon: "arrow.down.circle", action: startDownloadsIfNeeded)
+
+                    Button("Skip for now", action: onContinue)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                }
+                .padding(.bottom, 36)
             }
         }
-        .onAppear { startDownloadsIfNeeded() }
     }
 
     private func startDownloadsIfNeeded() {

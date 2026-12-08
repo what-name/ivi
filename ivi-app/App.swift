@@ -43,6 +43,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventTap: CFMachPort?
     private var eventTapRetries = 0
     private var sidecarProcess: Process?
+    private var isLaunchingSidecar = false
     private nonisolated(unsafe) var isShuttingDown = false
 
     private var onboardingWindow: NSWindow?
@@ -174,9 +175,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Sidecar Management
 
-    private func launchSidecar() {
-        // Kill anything holding port 52945 from a previous run
-        killExistingOnPort()
+    func launchSidecar() {
+        if sidecarProcess?.isRunning == true || isLaunchingSidecar {
+            return
+        }
+        isLaunchingSidecar = true
+
+        // Clean up any stale process on port 52945 off the main thread so we
+        // never stall the UI with lsof + sleep.
+        Task.detached(priority: .userInitiated) {
+            Self.killExistingOnPort()
+            await MainActor.run { [weak self] in
+                self?.startSidecarProcess()
+            }
+        }
+    }
+
+    private func startSidecarProcess() {
+        defer { isLaunchingSidecar = false }
+        guard !isShuttingDown, sidecarProcess?.isRunning != true else { return }
 
         let sidecarDir = findSidecarDir()
         guard let sidecarDir else {
@@ -292,7 +309,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func killExistingOnPort() {
+    private nonisolated static func killExistingOnPort() {
         let pipe = Pipe()
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -323,13 +340,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The sidecar runs from the source checkout. Its location is baked into
+    /// Info.plist at build time (IVISourceRoot = $(PROJECT_DIR)), so the app
+    /// works wherever the repo lives. IVI_SIDECAR_DIR overrides it.
     private func findSidecarDir() -> URL? {
-        // Check relative to the app bundle first, then known paths
-        let knownPath = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Desktop/Files/AI/ivi/sidecar")
-        if FileManager.default.fileExists(atPath: knownPath.appendingPathComponent("server.ts").path) {
-            return knownPath
+        var candidates: [URL] = []
+        if let override = ProcessInfo.processInfo.environment["IVI_SIDECAR_DIR"], !override.isEmpty {
+            candidates.append(URL(fileURLWithPath: override))
         }
+        if let root = Bundle.main.object(forInfoDictionaryKey: "IVISourceRoot") as? String, !root.isEmpty {
+            candidates.append(URL(fileURLWithPath: root).appendingPathComponent("sidecar"))
+        }
+        if let dir = candidates.first(where: {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("server.ts").path)
+        }) {
+            return dir
+        }
+        let searched = candidates.map(\.path).joined(separator: ", ")
+        logger.error("Sidecar not found (looked in: \(searched, privacy: .public)). Rebuild ivi from the repo or set IVI_SIDECAR_DIR.")
         return nil
     }
 
@@ -608,7 +636,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         controlDownTime = Date()
         NotchState.shared.startScreenCapture()
         NotchManager.shared.showPassive()
-        if UserDefaults.standard.bool(forKey: "speakAloud") {
+        if UserDefaults.standard.bool(forKey: "speakAloud"),
+           ModelManager.shared.ttsState == .downloaded {
             TTSService.shared.preload()
             TTSPlayer.shared.warmUp()
         }

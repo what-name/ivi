@@ -2,23 +2,27 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>
-    <string>ivi</string>
-    <key>CFBundleDisplayName</key>
-    <string>ivi</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.cortex.ivi</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSMainNibFile</key>
-    <string></string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>ivi uses the microphone for voice input when you hold Option+Space.</string>
+	<key>CFBundleDisplayName</key>
+	<string>ivi</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>ivi</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>IVISourceRoot</key>
+	<string>$(PROJECT_DIR)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ivi controls other apps on your behalf when you ask it to.</string>
+	<key>NSMainNibFile</key>
+	<string></string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ivi uses the microphone for push-to-talk voice input while you hold your ivi hotkey.</string>
 </dict>
 </plist>

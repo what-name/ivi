@@ -62,7 +62,9 @@ class NotchState: ObservableObject {
                     self.streamingText += "\n\n"
                 }
                 self.streamingText += token
-                if self.lastInputWasVoice && UserDefaults.standard.bool(forKey: "speakAloud") {
+                if self.lastInputWasVoice,
+                   UserDefaults.standard.bool(forKey: "speakAloud"),
+                   ModelManager.shared.ttsState == .downloaded {
                     TTSService.shared.feedToken(token)
                 }
             }
@@ -81,7 +83,8 @@ class NotchState: ObservableObject {
                     ))
                 }
                 if self.lastInputWasVoice {
-                    if UserDefaults.standard.bool(forKey: "speakAloud") {
+                    if UserDefaults.standard.bool(forKey: "speakAloud"),
+                       ModelManager.shared.ttsState == .downloaded {
                         TTSService.shared.flush()
                     }
                     self.lastInputWasVoice = false
@@ -197,8 +200,9 @@ class NotchState: ObservableObject {
     func startScreenCapture() {
         screenCaptureTask?.cancel()
         hasStartedCapture = true
+        let snapshot = MainThreadDisplaySnapshot.capture()
         screenCaptureTask = Task.detached(priority: .userInitiated) {
-            return ScreenContext.capture()
+            return ScreenContext.capture(snapshot: snapshot)
         }
     }
 
