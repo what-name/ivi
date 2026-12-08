@@ -7,7 +7,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
-        .package(url: "https://github.com/ejbills/mediaremote-adapter.git", branch: "master"),
+        .package(url: "https://github.com/ejbills/mediaremote-adapter.git", revision: "a6d707dd19f1204b831531760b116b621afe7a6b"),
     ],
     targets: [
         .target(

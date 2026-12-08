@@ -41,10 +41,16 @@ func findPerlPaths() -> (script: String, lib: String)? {
     let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let execDir = execURL.deletingLastPathComponent()
 
-    let script = execDir.appendingPathComponent("MediaRemoteAdapter_MediaRemoteAdapter.bundle/run.pl").path
+    // Newer SwiftPM toolchains put bundle resources under Contents/Resources;
+    // older ones put them at the bundle root. Accept both.
+    let bundle = execDir.appendingPathComponent("MediaRemoteAdapter_MediaRemoteAdapter.bundle")
+    let candidates = [
+        bundle.appendingPathComponent("Contents/Resources/run.pl").path,
+        bundle.appendingPathComponent("run.pl").path,
+    ]
     let lib = execDir.appendingPathComponent("libMediaRemoteAdapter.dylib").path
 
-    guard FileManager.default.fileExists(atPath: script),
+    guard let script = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }),
           FileManager.default.fileExists(atPath: lib) else {
         return nil
     }

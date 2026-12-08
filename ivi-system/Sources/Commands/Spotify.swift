@@ -11,30 +11,12 @@ struct Spotify: ParsableCommand {
 
 // MARK: - Helpers
 
-/// Call the ivi-proxy for Spotify search.
-private func proxySearch(query: String, type: String, limit: Int) throws -> [[String: Any]] {
-    let proxyUrl = ProcessInfo.processInfo.environment["IVI_PROXY_URL"]
-        ?? "https://ivi-proxy.example.workers.dev"
-    let proxySecret = ProcessInfo.processInfo.environment["IVI_PROXY_SECRET"] ?? ""
-
-    guard let url = URL(string: "\(proxyUrl)/v1/spotify/search") else {
-        throw ExitError("Invalid proxy URL.")
-    }
-
-    var request = URLRequest(url: url)
-    request.httpMethod = "POST"
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue("Bearer \(proxySecret)", forHTTPHeaderField: "Authorization")
-    request.timeoutInterval = 10
-
-    let body: [String: Any] = ["q": query, "type": type, "limit": limit]
-    request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
+/// Synchronous HTTP request helper (ivi-system is a short-lived CLI).
+private func httpRequest(_ request: URLRequest) throws -> (status: Int, data: Data) {
     let semaphore = DispatchSemaphore(value: 0)
     var responseData: Data?
     var responseError: Error?
-    var statusCode: Int = 0
-
+    var statusCode = 0
     let task = URLSession.shared.dataTask(with: request) { data, response, error in
         responseData = data
         responseError = error
@@ -42,22 +24,82 @@ private func proxySearch(query: String, type: String, limit: Int) throws -> [[St
         semaphore.signal()
     }
     task.resume()
-    _ = semaphore.wait(timeout: .now() + 15)
-
+    if semaphore.wait(timeout: .now() + 15) == .timedOut {
+        task.cancel()
+        throw ExitError("Spotify request timed out (\(request.url?.host ?? "")).")
+    }
     if let error = responseError {
-        throw ExitError("Proxy request failed: \(error.localizedDescription)")
+        throw ExitError("Spotify request failed: \(error.localizedDescription)")
+    }
+    return (statusCode, responseData ?? Data())
+}
+
+/// Search the Spotify catalog with the Client Credentials flow.
+/// Needs SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET (sidecar/.env) from a free
+/// Spotify developer app. Playback itself doesn't need them.
+private func spotifySearch(query: String, type: String, limit: Int) throws -> [[String: Any]] {
+    let env = ProcessInfo.processInfo.environment
+    guard let clientId = env["SPOTIFY_CLIENT_ID"], !clientId.isEmpty,
+          let clientSecret = env["SPOTIFY_CLIENT_SECRET"], !clientSecret.isEmpty else {
+        throw ExitError("Spotify search needs SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in sidecar/.env (free app at developer.spotify.com). Playing a known spotify: URI still works without them.")
     }
 
-    guard statusCode == 200, let data = responseData else {
-        let body = responseData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        throw ExitError("Spotify search failed (\(statusCode)): \(body)")
+    // 1. Access token
+    var tokenRequest = URLRequest(url: URL(string: "https://accounts.spotify.com/api/token")!)
+    tokenRequest.httpMethod = "POST"
+    let basic = Data("\(clientId):\(clientSecret)".utf8).base64EncodedString()
+    tokenRequest.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
+    tokenRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+    tokenRequest.httpBody = Data("grant_type=client_credentials".utf8)
+    tokenRequest.timeoutInterval = 10
+    let token = try httpRequest(tokenRequest)
+    guard token.status == 200,
+          let tokenJson = try? JSONSerialization.jsonObject(with: token.data) as? [String: Any],
+          let accessToken = tokenJson["access_token"] as? String else {
+        let body = String(data: token.data, encoding: .utf8) ?? ""
+        throw ExitError("Spotify auth failed (\(token.status)): \(body)")
     }
 
-    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let results = json["results"] as? [[String: Any]] else {
-        throw ExitError("Failed to parse search results.")
+    // 2. Catalog search — market is required with Client Credentials (no user context)
+    var components = URLComponents(string: "https://api.spotify.com/v1/search")!
+    components.queryItems = [
+        URLQueryItem(name: "q", value: query),
+        URLQueryItem(name: "type", value: type),
+        URLQueryItem(name: "limit", value: String(limit)),
+        URLQueryItem(name: "market", value: "US"),
+    ]
+    var searchRequest = URLRequest(url: components.url!)
+    searchRequest.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    searchRequest.timeoutInterval = 10
+    let search = try httpRequest(searchRequest)
+    guard search.status == 200,
+          let json = try? JSONSerialization.jsonObject(with: search.data) as? [String: Any] else {
+        let body = String(data: search.data, encoding: .utf8) ?? ""
+        throw ExitError("Spotify search failed (\(search.status)): \(body)")
     }
 
+    // 3. Flatten to what ivi needs
+    var results: [[String: Any]] = []
+    for (_, section) in json {
+        guard let items = (section as? [String: Any])?["items"] as? [Any] else { continue }
+        for case let item as [String: Any] in items {
+            var entry: [String: Any] = [:]
+            if let v = item["name"] as? String { entry["name"] = v }
+            if let v = item["uri"] as? String { entry["uri"] = v }
+            if let v = item["type"] as? String { entry["type"] = v }
+            if let artists = item["artists"] as? [[String: Any]] {
+                entry["artist"] = artists.map { ($0["name"] as? String) ?? "Unknown" }.joined(separator: ", ")
+            }
+            if let album = item["album"] as? [String: Any], let v = album["name"] as? String { entry["album"] = v }
+            if let owner = item["owner"] as? [String: Any], let v = owner["display_name"] as? String { entry["owner"] = v }
+            if let show = item["show"] as? [String: Any] {
+                if let v = show["name"] as? String { entry["show"] = v }
+                if let v = show["publisher"] as? String { entry["publisher"] = v }
+            }
+            if let ms = item["duration_ms"] as? Int { entry["duration"] = Int((Double(ms) / 1000).rounded()) }
+            results.append(entry)
+        }
+    }
     return results
 }
 
@@ -236,7 +278,7 @@ extension Spotify {
         var limit: Int = 5
 
         mutating func run() throws {
-            let results = try proxySearch(query: query, type: type, limit: min(limit, 10))
+            let results = try spotifySearch(query: query, type: type, limit: min(limit, 10))
 
             if results.isEmpty {
                 throw ExitError("No results found on Spotify.")

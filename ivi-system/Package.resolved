@@ -5,7 +5,6 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ejbills/mediaremote-adapter.git",
       "state" : {
-        "branch" : "master",
         "revision" : "a6d707dd19f1204b831531760b116b621afe7a6b"
       }
     },
