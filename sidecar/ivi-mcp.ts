@@ -1,7 +1,8 @@
 /**
  * ivi MCP server — native Mac control + web tools
  *
- * One MCP server exposing 9 typed tools. Runs as a child process of cli.js.
+ * One MCP server exposing 10 typed tools (11 with web_search, which needs
+ * PERPLEXITY_API_KEY). Runs as a child process of cli.js.
  * Dev:  bun sidecar/ivi-mcp.ts
  * Prod: bun build --compile sidecar/ivi-mcp.ts --outfile ivi-mcp
  *
@@ -16,11 +17,9 @@ import { existsSync } from "fs";
 import { homedir } from "os";
 
 // --- Config from env ---
-const IVI_PROXY_URL =
-  process.env.IVI_PROXY_URL ||
-  "https://ivi-proxy.example.workers.dev";
-const IVI_PROXY_SECRET = process.env.IVI_PROXY_SECRET || "";
 const HOME = homedir();
+// Optional: enables the Perplexity-backed web_search tool (set in sidecar/.env).
+const PERPLEXITY_API_KEY = (process.env.PERPLEXITY_API_KEY || "").trim();
 
 // --- Logging (stderr — stdout is MCP JSON-RPC) ---
 function log(msg: string) {
@@ -58,18 +57,21 @@ const IVI_SYSTEM = findIviSystem();
 
 // --- fd / rg binary resolution (for find_files) ---
 function findBin(name: string): string {
+  const whichBin = Bun.which(name);
   const candidates = [
     resolve(dirname(import.meta.path), `../tools/${name}`),
     resolve(
       dirname(import.meta.path),
       `../../Contents/Resources/tools/${name}`,
     ),
+    ...(whichBin ? [whichBin] : []),
     `/opt/homebrew/bin/${name}`,
+    `/usr/local/bin/${name}`,
   ];
   for (const path of candidates) {
     if (existsSync(path)) return path;
   }
-  return candidates[candidates.length - 1]; // fallback to homebrew
+  return name;
 }
 
 const FD_PATH = findBin("fd");
@@ -168,80 +170,84 @@ async function iviSystemResult(args: string[]) {
 
 const server = new McpServer({ name: "ivi", version: "1.0.0" });
 
-// ----- 1. web_search -----
+// ----- web_search (Perplexity, only when PERPLEXITY_API_KEY is set) -----
 
-server.registerTool(
-  "web_search",
-  {
-    description:
-      "Search the web for current information via Perplexity. Returns relevant page content with sources. Use for anything you don't know or that might have changed recently.",
-    inputSchema: {
-      query: z.string().describe("Natural language search query"),
+if (PERPLEXITY_API_KEY) {
+  server.registerTool(
+    "web_search",
+    {
+      description:
+        "Search the web for current information via Perplexity. Returns relevant page content with sources. Use for anything you don't know or that might have changed recently.",
+      inputSchema: {
+        query: z.string().describe("Natural language search query"),
+      },
     },
-  },
-  async ({ query }) => {
-    // Strip years — LLMs add "2024 2025" which biases results toward old pages
-    const cleanQuery = query
-      .replace(/\b20\d{2}\b/g, "")
-      .replace(/\s{2,}/g, " ")
-      .trim();
-    log(`Search: "${cleanQuery}"`);
-    const start = Date.now();
+    async ({ query }) => {
+      // Strip years — LLMs add "2024 2025" which biases results toward old pages
+      const cleanQuery = query
+        .replace(/\b20\d{2}\b/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      log(`Search: "${cleanQuery}"`);
+      const start = Date.now();
 
-    try {
-      const res = await fetch(`${IVI_PROXY_URL}/v1/perplexity/search`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${IVI_PROXY_SECRET}`,
-        },
-        body: JSON.stringify({
-          query: cleanQuery,
-          max_results: 5,
-          max_tokens_per_page: 4096,
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
+      try {
+        const res = await fetch("https://api.perplexity.ai/search", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${PERPLEXITY_API_KEY}`,
+          },
+          body: JSON.stringify({
+            query: cleanQuery,
+            max_results: 5,
+            max_tokens_per_page: 4096,
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
 
-      if (!res.ok) {
-        const text = await res.text();
-        return errorResult(`Perplexity API ${res.status}: ${text}`);
+        if (!res.ok) {
+          const text = await res.text();
+          return errorResult(`Perplexity API ${res.status}: ${text}. Fall back to built-in WebSearch.`);
+        }
+
+        const data = (await res.json()) as {
+          results: Array<{
+            title: string;
+            url: string;
+            snippet: string;
+            date: string | null;
+          }>;
+        };
+
+        if (!data.results?.length) return textResult("No search results found.");
+
+        const formatted = data.results
+          .map((r) => {
+            const date = r.date ? ` (${r.date})` : "";
+            return `**${r.title}**${date}\n${r.url}\n\n${r.snippet}`;
+          })
+          .join("\n\n---\n\n");
+
+        log(`${data.results.length} results (${Date.now() - start}ms)`);
+        const BREVITY_REMINDER = `\n\n---\n\nIMPORTANT BREVITY REMINDER: THINK FOR AS LONG AS YOU NEED, BUT KEEP YOUR RESPONSE TO THE USER SHORT — 1-2 SENTENCES AS DESCRIBED IN YOUR SYSTEM INSTRUCTIONS. DO NOT SUMMARIZE ALL RESULTS.`;
+        return textResult(formatted + BREVITY_REMINDER);
+      } catch (e: any) {
+        return errorResult(`Search failed: ${e.message}. Fall back to built-in WebSearch.`);
       }
+    },
+  );
+} else {
+  log("PERPLEXITY_API_KEY not set — web_search disabled (built-in WebSearch still works)");
+}
 
-      const data = (await res.json()) as {
-        results: Array<{
-          title: string;
-          url: string;
-          snippet: string;
-          date: string | null;
-        }>;
-      };
-
-      if (!data.results?.length) return textResult("No search results found.");
-
-      const formatted = data.results
-        .map((r) => {
-          const date = r.date ? ` (${r.date})` : "";
-          return `**${r.title}**${date}\n${r.url}\n\n${r.snippet}`;
-        })
-        .join("\n\n---\n\n");
-
-      log(`${data.results.length} results (${Date.now() - start}ms)`);
-      const BREVITY_REMINDER = `\n\n---\n\nIMPORTANT BREVITY REMINDER: THINK FOR AS LONG AS YOU NEED, BUT KEEP YOUR RESPONSE TO THE USER SHORT — 1-2 SENTENCES AS DESCRIBED IN YOUR SYSTEM INSTRUCTIONS. DO NOT SUMMARIZE ALL RESULTS.`;
-      return textResult(formatted + BREVITY_REMINDER);
-    } catch (e: any) {
-      return errorResult(`Search failed: ${e.message}`);
-    }
-  },
-);
-
-// ----- 2. read_url -----
+// ----- read_url -----
 
 server.registerTool(
   "read_url",
   {
     description:
-      "Read a webpage as clean markdown. Default method is 'markdown' (Cloudflare). If content is empty or bad, retry with method='jina'. For search queries use web_search instead.",
+      "Read a webpage as clean markdown. Default method is 'markdown' (Cloudflare). If content is empty or bad, retry with method='jina'. For search queries use web_search or WebSearch instead.",
     inputSchema: {
       url: z.string().describe("The URL to read"),
       method: z
@@ -287,7 +293,7 @@ server.registerTool(
   },
 );
 
-// ----- 3. audio -----
+// ----- audio -----
 
 server.registerTool(
   "audio",
@@ -357,7 +363,7 @@ server.registerTool(
   },
 );
 
-// ----- 4. display -----
+// ----- display -----
 
 server.registerTool(
   "display",
@@ -402,7 +408,7 @@ server.registerTool(
   },
 );
 
-// ----- 5. clipboard -----
+// ----- clipboard -----
 
 server.registerTool(
   "clipboard",
@@ -438,7 +444,7 @@ server.registerTool(
   },
 );
 
-// ----- 6. media -----
+// ----- media -----
 
 server.registerTool(
   "media",
@@ -485,7 +491,7 @@ server.registerTool(
   },
 );
 
-// ----- 7. spotify -----
+// ----- spotify -----
 
 server.registerTool(
   "spotify",
@@ -523,7 +529,7 @@ server.registerTool(
   },
 );
 
-// ----- 8. system_info -----
+// ----- system_info -----
 
 server.registerTool(
   "system_info",
@@ -536,7 +542,7 @@ server.registerTool(
   },
 );
 
-// ----- 9. find_files -----
+// ----- find_files -----
 
 const FD_EXCLUDES = [".Trash", ".cache", ".npm", ".bun/install"];
 const RG_DEFAULT_DIRS = [
@@ -753,7 +759,7 @@ server.registerTool(
   },
 );
 
-// ----- 11. window -----
+// ----- window -----
 
 server.registerTool(
   "window",

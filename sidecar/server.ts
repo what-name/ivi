@@ -1,19 +1,20 @@
 /**
  * ivi sidecar — Claude Code CLI bridge
  *
- * HTTP+SSE server connecting ivi (Swift notch app) to Claude Haiku 4.5
- * via the bundled Claude Code CLI (cli.js) from @anthropic-ai/claude-agent-sdk.
+ * HTTP+SSE server connecting ivi (Swift notch app) to Claude via the
+ * Claude Code runtime (cli.js) from @anthropic-ai/claude-agent-sdk.
+ * Auth comes from the user's local Claude Code login (or ANTHROPIC_API_KEY).
  *
- * Replaces the Pi Agent SDK + Groq/Kimi K2 architecture.
- * See docs/claude-cli-integration.md for the full migration reference.
+ * Listens on 127.0.0.1 only — the agent can run shell commands, so the
+ * port must never be reachable from the network.
  *
- * Protocol (HTTP SSE) — unchanged from Pi SDK version:
+ * Protocol (HTTP SSE):
  *   POST /message  → { content: "user text" } → SSE stream
  *   POST /interrupt → stop current turn
  *   POST /new → reset conversation
  *   GET / → health check
  *
- * SSE events — unchanged:
+ * SSE events:
  *   { type: "text", content: "token" }
  *   { type: "done" }
  *   { type: "error", content: "..." }
@@ -48,9 +49,23 @@ try {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const eq = trimmed.indexOf("=");
-    if (eq > 0) process.env[trimmed.slice(0, eq)] ??= trimmed.slice(eq + 1);
+    if (eq > 0) {
+      const key = trimmed.slice(0, eq).replace(/^export\s+/, "").trim();
+      let val = trimmed.slice(eq + 1).trim();
+      if (
+        val.length >= 2 &&
+        ((val.startsWith('"') && val.endsWith('"')) ||
+          (val.startsWith("'") && val.endsWith("'")))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (key) process.env[key] ??= val;
+    }
   }
-} catch {}
+} catch (e: any) {
+  // .env is optional — only report real read errors
+  if (e.code !== "ENOENT") console.error(`[ivi] Failed to read sidecar/.env: ${e.message}`);
+}
 
 // --- Config ---
 const PORT = parseInt(process.env.PORT || "52945");
@@ -60,16 +75,18 @@ const CLI_PATH = resolve(
 );
 const SAFETY_HOOK_PATH = resolve(dirname(import.meta.path), "safety-hook.ts");
 const MCP_PATH = resolve(dirname(import.meta.path), "ivi-mcp.ts");
-const MEMORY_PATH = `${process.env.HOME}/.ivi/memory.md`;
+const IVI_DIR = `${homedir()}/.ivi`;
+const MEMORY_PATH = `${IVI_DIR}/memory.md`;
 const MEMORY_MAX_CHARS = 8000; // ~2000 tokens
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 const BUN = process.env.BUN_PATH || "bun";
-const IVI_PROXY_URL =
-  process.env.IVI_PROXY_URL ||
-  "https://ivi-proxy.example.workers.dev";
+const MODEL = process.env.IVI_MODEL || "claude-sonnet-5-5";
+const EFFORT = process.env.IVI_EFFORT || "low";
+const PERPLEXITY_API_KEY = (process.env.PERPLEXITY_API_KEY || "").trim();
+mkdirSync(IVI_DIR, { recursive: true }); // metrics DB, memory, sessions and cli.js cwd live here
 
 // --- Metrics database ---
-const METRICS_DB_PATH = `${process.env.HOME}/.ivi/metrics.db`;
+const METRICS_DB_PATH = `${IVI_DIR}/metrics.db`;
 const db = new Database(METRICS_DB_PATH);
 db.run("PRAGMA journal_mode=WAL"); // fast concurrent reads
 db.run(`CREATE TABLE IF NOT EXISTS turns (
@@ -168,7 +185,7 @@ Never output code blocks in responses — use tools to write/edit code.
 
 # Tool usage rules
 
-You have native Mac control tools (audio, display, clipboard, media, spotify, system_info, find_files) plus web tools (web_search, read_url). ALWAYS prefer these over osascript, pbcopy/pbpaste, or curl for the same tasks.
+You have native Mac control tools (audio, display, clipboard, media, spotify, system_info, find_files, window) plus web tools (${PERPLEXITY_API_KEY ? "web_search, " : ""}WebSearch, read_url). ALWAYS prefer these over osascript, pbcopy/pbpaste, or curl for the same tasks.
 
 Media rules:
 - "pause"/"stop"/"skip"/"next" → ALWAYS use the \`media\` tool, never \`spotify\`.
@@ -182,9 +199,7 @@ Display notes:
 - On M1 HDMI, reads may show "unknown" but set still works.
 
 Web:
-- Use \`web_search\` for research and deep info (Perplexity).
-- Use \`WebSearch\` (built-in) for quick facts.
-- Use \`read_url\` to read a specific webpage as markdown.
+${PERPLEXITY_API_KEY ? "- Use \`web_search\` for research and deep info (Perplexity).\n- Use \`WebSearch\` (built-in) for quick facts.\n" : "- Use \`WebSearch\` for facts, news and research.\n"}- Use \`read_url\` to read a specific webpage as markdown.
 
 # Safety
 
@@ -233,7 +248,7 @@ let userInterrupted = false; // Set by POST /interrupt — prevents TTFT retry f
  * On subsequent runs: quick lstat check confirms the symlink exists.
  *
  * The slug computation is a single regex (matching cli.js internals). A smoke
- * test in sidecar/tests/slug-test.ts catches if this changes across versions.
+ * test in sidecar/test-session-slug.ts catches if this changes across versions.
  */
 function ensureSessionSymlink(): void {
   const home = homedir();
@@ -311,24 +326,18 @@ function spawnCli() {
 
   ensureSessionSymlink();
 
-  const useProxy = !hasClaudeOAuth();
-  console.log(
-    `[ivi] Auth: ${useProxy ? "no Claude subscription — using proxy" : "OAuth detected — using user subscription"}`,
-  );
-
-  // cli.js requires ~/.claude.json to exist even without OAuth.
-  // For non-OAuth users, create it with the proxy secret so cli.js can start.
-  if (useProxy) {
-    const claudeJsonPath = `${homedir()}/.claude.json`;
-    if (!existsSync(claudeJsonPath)) {
-      const config = {
-        hasCompletedOnboarding: true,
-        primaryApiKey: process.env.IVI_PROXY_SECRET || "ivi-proxy",
-      };
-      writeFileSync(claudeJsonPath, JSON.stringify(config, null, 2));
-      console.log("[ivi] Created ~/.claude.json for proxy auth");
-    }
+  // ivi runs on the user's own Claude Code login. ANTHROPIC_API_KEY (shell env
+  // or sidecar/.env) also works because cli.js inherits this process's env.
+  if (process.env.ANTHROPIC_API_KEY) {
+    console.log("[ivi] Auth: using ANTHROPIC_API_KEY");
+  } else if (hasClaudeOAuth()) {
+    console.log("[ivi] Auth: using your Claude Code login");
+  } else {
+    console.error(
+      "[ivi] Auth: no Claude Code login found. Run `claude` in Terminal and log in (or set ANTHROPIC_API_KEY in sidecar/.env), then restart ivi.",
+    );
   }
+  console.log(`[ivi] Model: ${MODEL} (effort ${EFFORT})`);
 
   const systemPrompt = buildSystemPrompt();
   const settingsJson = JSON.stringify({
@@ -358,9 +367,9 @@ function spawnCli() {
       CLI_PATH,
       "--print",
       "--model",
-      "claude-opus-4-7",
+      MODEL,
       "--effort",
-      "low",
+      EFFORT,
       "--setting-sources",
       "",
       "--strict-mcp-config",
@@ -371,10 +380,9 @@ function spawnCli() {
             command: BUN,
             args: [MCP_PATH],
             env: {
-              IVI_PROXY_URL,
-              IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
-              SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
-              SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || "",
+              PERPLEXITY_API_KEY,
+              SPOTIFY_CLIENT_ID: (process.env.SPOTIFY_CLIENT_ID || "").trim(),
+              SPOTIFY_CLIENT_SECRET: (process.env.SPOTIFY_CLIENT_SECRET || "").trim(),
             },
           },
         },
@@ -396,22 +404,11 @@ function spawnCli() {
     {
       // cwd outside any git repo prevents Claude Code's auto-memory from
       // loading project-level MEMORY.md (saves ~1.8k tokens, avoids confusion)
-      cwd: `${process.env.HOME}/.ivi`,
+      cwd: IVI_DIR,
       env: {
         ...process.env,
         HOME: process.env.HOME,
-        IVI_PROXY_URL,
-        IVI_PROXY_SECRET: process.env.IVI_PROXY_SECRET || "",
-        SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID || "",
-        SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET || "",
         MAX_THINKING_TOKENS: "2048",
-        // If no Claude subscription, route LLM calls through our proxy
-        ...(useProxy
-          ? {
-              ANTHROPIC_BASE_URL: IVI_PROXY_URL,
-              ANTHROPIC_API_KEY: process.env.IVI_PROXY_SECRET || "ivi-proxy",
-            }
-          : {}),
       },
       stdio: ["pipe", "pipe", "pipe"],
     },
@@ -563,9 +560,10 @@ function toolSummary(name: string, args: Record<string, any>): string {
       return `Find: ${args.pattern || "files"}`;
     case "Grep":
       return `Search: ${args.pattern || "pattern"}`;
-    // MCP tools (prefixed with mcp__ivi__ by cli.js)
+    case "WebSearch":
     case "mcp__ivi__web_search":
       return `Web search: ${(args.query || "").substring(0, 50)}`;
+    // MCP tools (prefixed with mcp__ivi__ by cli.js)
     case "mcp__ivi__read_url":
       return `Read URL: ${(args.url || "").substring(0, 50)}`;
     case "mcp__ivi__audio":
@@ -582,6 +580,10 @@ function toolSummary(name: string, args: Record<string, any>): string {
       return "System info";
     case "mcp__ivi__find_files":
       return `Find: ${(args.query || "").substring(0, 50)}`;
+    case "mcp__ivi__read_screen":
+      return "Read screen";
+    case "mcp__ivi__window":
+      return `Window: ${args.action || ""}${args.target ? ` ${args.target}` : ""}`;
     default:
       return name.replace(/^mcp__ivi__/, "");
   }
@@ -662,7 +664,7 @@ async function processMessage(
       lastScreenFingerprint = screenFingerprint;
       lastFullScreenContext = screenContext;
       try {
-        writeFileSync(`${process.env.HOME}/.ivi/last-screen-context.txt`, screenContext);
+        writeFileSync(`${IVI_DIR}/last-screen-context.txt`, screenContext);
       } catch (e: any) {
         console.error(`[ivi] Failed to cache screen context: ${e.message}`);
       }
@@ -875,7 +877,7 @@ async function processMessage(
               try {
                 const elapsed = Date.now() - turnStart;
                 const sid = msg.session_id || cliSessionId;
-                insertTurn.run(sid, 0, 0, elapsed, 0, 0, 0, 0, 0, 0, 0, 0, "ttft_exhausted", "claude-opus-4-7", "low");
+                insertTurn.run(sid, 0, 0, elapsed, 0, 0, 0, 0, 0, 0, 0, 0, "ttft_exhausted", MODEL, EFFORT);
                 const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
                 const tid = turnId?.id;
                 insertEvent.run(tid, sid, "user", content, null);
@@ -944,6 +946,28 @@ async function processMessage(
             emit({ type: "tool", name: activeTool, status: "done" });
             activeTool = null;
           }
+          if (ttftTimer) {
+            clearTimeout(ttftTimer);
+            ttftTimer = null;
+          }
+
+          // Synthetic/auth/rate-limit replies arrive only in the result event
+          // without preceding stream_event deltas — surface them instead of
+          // silently ending with an empty response.
+          const resultText =
+            typeof msg.result === "string" ? msg.result.trim() : "";
+          if (msg.is_error) {
+            const errMsg =
+              resultText ||
+              (Array.isArray(msg.errors) && msg.errors.length > 0
+                ? msg.errors.join("; ")
+                : "Claude Code returned an error.");
+            console.error(`[ivi] CLI result error: ${errMsg}`);
+            emit({ type: "error", content: errMsg });
+          } else if (!emittedText && !answerText && resultText) {
+            answerText = resultText;
+            emit({ type: "text", content: resultText });
+          }
 
           const elapsed = Date.now() - turnStart;
           const ttft = firstTokenAt ? firstTokenAt - turnStart : 0;
@@ -1002,8 +1026,8 @@ async function processMessage(
               tokPerSec,
               msg.num_turns || 1,
               msg.stop_reason || "",
-              "claude-opus-4-7",
-              "low",
+              MODEL,
+              EFFORT,
             );
             const turnId = db.query("SELECT last_insert_rowid() as id").get() as any;
             const tid = turnId?.id;
@@ -1115,7 +1139,7 @@ async function resetConversation() {
   console.log("[ivi] New conversation");
   lastScreenFingerprint = null;
   lastFullScreenContext = null;
-  try { unlinkSync(`${process.env.HOME}/.ivi/last-screen-context.txt`); } catch (e: any) {
+  try { unlinkSync(`${IVI_DIR}/last-screen-context.txt`); } catch (e: any) {
     if (e.code !== "ENOENT") console.error(`[ivi] Failed to clear screen context file: ${e.message}`);
   }
   killCli();
@@ -1125,6 +1149,7 @@ async function resetConversation() {
 // ===== HTTP Server =====
 
 const server = Bun.serve({
+  hostname: "127.0.0.1", // never expose the agent to the network
   port: PORT,
   idleTimeout: 255, // max — tool use can take minutes
   async fetch(req) {
@@ -1206,4 +1231,4 @@ const server = Bun.serve({
 
 // ===== Start =====
 spawnCli();
-console.log(`[ivi] Sidecar running on http://localhost:${PORT}`);
+console.log(`[ivi] Sidecar running on http://127.0.0.1:${PORT}`);

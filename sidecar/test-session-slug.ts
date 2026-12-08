@@ -4,7 +4,7 @@
  * Run after every @anthropic-ai/claude-agent-sdk version bump.
  * Requires ivi to be running (tests through the real sidecar).
  *
- *   bun ~/Desktop/Files/AI/ivi/sidecar/test-session-slug.ts
+ *   bun sidecar/test-session-slug.ts
  */
 
 import { existsSync, lstatSync, readlinkSync, readdirSync } from "fs";
@@ -71,7 +71,7 @@ test("sessions directory contains JSONL files", () => {
 const sidecarTest = async () => {
   console.log("\n  ...  sending test message to sidecar");
   try {
-    const res = await fetch("http://localhost:52945/message", {
+    const res = await fetch("http://127.0.0.1:52945/message", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "say ok" }),

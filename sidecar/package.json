@@ -1,6 +1,6 @@
 {
   "name": "sidecar",
-  "module": "index.ts",
+  "module": "server.ts",
   "devDependencies": {
     "@types/bun": "latest"
   },
