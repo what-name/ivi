@@ -15,6 +15,17 @@ Most AI tools live inside a browser tab or a chat window, cut off from the compu
 
 Voice is optional — you can type everything, or hold your hotkey for local push-to-talk speech recognition and spoken replies.
 
+## Things you can ask
+
+| Area | Example prompts |
+| --- | --- |
+| **Screen & cursor** | *"Summarize the page I'm looking at"* · *"What's this error under my cursor?"* |
+| **Windows & displays** | *"Tile Safari left and Terminal right"* · *"Move Slack to my external monitor and drop its brightness to 60%"* |
+| **Audio & media** | *"Switch output to AirPods and set volume to 35%"* · *"Play Around the World by Daft Punk on Spotify"* · *"Skip this track"* |
+| **Clipboard (text & vision)** | *"What's in the screenshot I just copied?"* · *"Format the JSON on my clipboard and copy it back"* |
+| **Files & system** | *"Find the invoice PDF in Downloads"* · *"What's using the most RAM right now?"* |
+| **Web & shell** | *"What's the latest stable Swift release?"* · *"Open my project folder in Finder"* |
+
 ## Architecture
 
 ```
