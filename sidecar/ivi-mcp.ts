@@ -230,8 +230,7 @@ if (PERPLEXITY_API_KEY) {
           .join("\n\n---\n\n");
 
         log(`${data.results.length} results (${Date.now() - start}ms)`);
-        const BREVITY_REMINDER = `\n\n---\n\nIMPORTANT BREVITY REMINDER: THINK FOR AS LONG AS YOU NEED, BUT KEEP YOUR RESPONSE TO THE USER SHORT — 1-2 SENTENCES AS DESCRIBED IN YOUR SYSTEM INSTRUCTIONS. DO NOT SUMMARIZE ALL RESULTS.`;
-        return textResult(formatted + BREVITY_REMINDER);
+        return textResult(formatted);
       } catch (e: any) {
         return errorResult(`Search failed: ${e.message}. Fall back to built-in WebSearch.`);
       }
