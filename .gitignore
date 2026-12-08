@@ -1,11 +1,46 @@
+# macOS / Xcode
 .DS_Store
-Spotlight/
 xcuserdata/
 DerivedData/
 *.xcscmblueprint
+*.profraw
+build/
+
+# Dependencies and caches
 node_modules/
-sidecar/.env
-website/.astro/
-website/dist/
 .bun-cache/
+
+# Secrets and personal config
+.env
+Config/Local.xcconfig
+CLAUDE.local.md
+
+# Local Holler checkout (ivi builds against the public package)
 holler/
+
+# Local-only working files: kept on disk, not part of this repo
+.history-backup/
+.claude/
+.mcp.json
+Spotlight/
+logs/
+docs/
+design/
+tools/
+audio-test/
+bench/
+holler-teaser/
+kit-single/
+mlx-audio-swift/
+proxy/
+website/
+TODO.md
+VISION.md
+IVI_NOTES.md
+ivi 2.xcodeproj/
+sidecar/.cursor/
+sidecar/bench-*.ts
+sidecar/eval-thinking.ts
+sidecar/index.ts
+sidecar/README.md
+sidecar/tts-*
