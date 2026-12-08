@@ -10,7 +10,8 @@ packages:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.12.4"
   Holler:
-    path: ./holler
+    url: https://github.com/sentiuminc/holler
+    from: "0.11.0"
   PermissionFlow:
     url: https://github.com/jaywcjlove/PermissionFlow
     from: "1.0.0"
@@ -19,6 +20,11 @@ targets:
     type: application
     platform: macOS
     sources: [ivi-app]
+    # Signing lives in Config/Signing.xcconfig: ad-hoc by default, optional
+    # personal identity via the gitignored Config/Local.xcconfig.
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     settings:
       base:
         INFOPLIST_FILE: ivi-app/Info.plist
@@ -28,9 +34,6 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         MACOSX_DEPLOYMENT_TARGET: "15.0"
-        CODE_SIGN_IDENTITY: "Developer ID Application"
-        CODE_SIGN_STYLE: Manual
-        DEVELOPMENT_TEAM: "XXXXXXXXXX"
         # Prevent Xcode 16 from injecting __preview.dylib into the Debug build —
         # without it, `open ivi.app` crashes on dyld because the dylib only exists
         # when launched from Xcode itself.

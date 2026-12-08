@@ -1,0 +1,18 @@
+// Code signing for ivi.
+//
+// Default: ad-hoc ("Sign to Run Locally"), so anyone can build without an
+// Apple developer account. Downside: macOS ties privacy permissions
+// (Accessibility, Microphone, Screen Recording) to the exact binary, so it may
+// ask again after a rebuild.
+//
+// To keep permissions across rebuilds, create Config/Local.xcconfig
+// (gitignored) with your own signing identity, for example:
+//
+//   CODE_SIGN_IDENTITY = Apple Development
+//   DEVELOPMENT_TEAM = ABCDE12345
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

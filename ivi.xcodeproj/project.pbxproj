@@ -51,13 +51,13 @@
 		01A55CA00A7523F79645732F /* AuroraBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuroraBorder.swift; sourceTree = "<group>"; };
 		05BA7E79EB771493363714C9 /* ObjCException.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ObjCException.m; sourceTree = "<group>"; };
 		08A36697CB43483BFF79C013 /* NotchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchState.swift; sourceTree = "<group>"; };
+		0A1BD83D1BA47885898A1CD2 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		1551D869329AEFE4A98E9866 /* ObjCException.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ObjCException.h; sourceTree = "<group>"; };
 		1E39195D77045CD0BEAD583B /* DynamicNotchInfo+HelperViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DynamicNotchInfo+HelperViews.swift"; sourceTree = "<group>"; };
 		1EFEE2EDF51C762501C0F9CF /* NotchManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchManager.swift; sourceTree = "<group>"; };
 		2940AC8EC972AC3887E97BA0 /* VoiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceManager.swift; sourceTree = "<group>"; };
 		2AD9780107F3E482F32CD776 /* EyeBehavior.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EyeBehavior.swift; sourceTree = "<group>"; };
 		2E404342CB16B438491CB798 /* NotchPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchPanel.swift; sourceTree = "<group>"; };
-		33908655472E304CE02759BF /* holler */ = {isa = PBXFileReference; lastKnownFileType = folder; name = holler; path = holler; sourceTree = SOURCE_ROOT; };
 		3C6FB560C7F8A1A586159BEA /* SelectableMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectableMarkdown.swift; sourceTree = "<group>"; };
 		432AA31E1F573C67472017F0 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		433342E41FCEE371913C70E6 /* TTSService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSService.swift; sourceTree = "<group>"; };
@@ -129,6 +129,14 @@
 			path = NotchKit;
 			sourceTree = "<group>";
 		};
+		70542F455FD3694B83EE3238 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				0A1BD83D1BA47885898A1CD2 /* Signing.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		8132B29833AF7BF63C2AFDC1 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -140,8 +148,8 @@
 		83F4E207B5FF93DCA6065A94 = {
 			isa = PBXGroup;
 			children = (
+				70542F455FD3694B83EE3238 /* Config */,
 				A9FEC9FD0AC765BB14DAE955 /* ivi-app */,
-				AC0345B6D97F45ABA9F7C0CA /* Packages */,
 				8132B29833AF7BF63C2AFDC1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -174,14 +182,6 @@
 				6B3C3E72C8206CDC18C65894 /* NotchKit */,
 			);
 			path = "ivi-app";
-			sourceTree = "<group>";
-		};
-		AC0345B6D97F45ABA9F7C0CA /* Packages */ = {
-			isa = PBXGroup;
-			children = (
-				33908655472E304CE02759BF /* holler */,
-			);
-			name = Packages;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -219,7 +219,7 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					15A67DBD83BA97A8FD30180C = {
-						DevelopmentTeam = XXXXXXXXXX;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Manual;
 					};
 				};
@@ -235,8 +235,8 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				C3889C04C4B66FAADD65CA33 /* XCRemoteSwiftPackageReference "FluidAudio" */,
+				6713C569E7AEA0D11ADB1056 /* XCRemoteSwiftPackageReference "holler" */,
 				46553FB54C4743DE5EF84A42 /* XCRemoteSwiftPackageReference "PermissionFlow" */,
-				90E5264ADDE7DE00A24086F7 /* XCLocalSwiftPackageReference "holler" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 8132B29833AF7BF63C2AFDC1 /* Products */;
@@ -317,15 +317,13 @@
 /* Begin XCBuildConfiguration section */
 		94B29345E6724A55AF451D05 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A1BD83D1BA47885898A1CD2 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_ENTITLEMENTS = "ivi-app/ivi.entitlements";
-				CODE_SIGN_IDENTITY = "Developer ID Application";
-				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = XXXXXXXXXX;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "ivi-app/Info.plist";
@@ -345,16 +343,14 @@
 		};
 		966ACE1E0DA4735FE114B947 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 0A1BD83D1BA47885898A1CD2 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_ENTITLEMENTS = "ivi-app/ivi.entitlements";
-				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
-				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = XXXXXXXXXX;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				INFOPLIST_FILE = "ivi-app/Info.plist";
@@ -514,13 +510,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		90E5264ADDE7DE00A24086F7 /* XCLocalSwiftPackageReference "holler" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = holler;
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCRemoteSwiftPackageReference section */
 		46553FB54C4743DE5EF84A42 /* XCRemoteSwiftPackageReference "PermissionFlow" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -528,6 +517,14 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 1.0.0;
+			};
+		};
+		6713C569E7AEA0D11ADB1056 /* XCRemoteSwiftPackageReference "holler" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sentiuminc/holler";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.11.0;
 			};
 		};
 		C3889C04C4B66FAADD65CA33 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
@@ -553,6 +550,7 @@
 		};
 		A23128B68F32C4B0E077191A /* HollerKit */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = 6713C569E7AEA0D11ADB1056 /* XCRemoteSwiftPackageReference "holler" */;
 			productName = HollerKit;
 		};
 /* End XCSwiftPackageProductDependency section */

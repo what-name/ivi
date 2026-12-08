@@ -1,15 +1,18 @@
 #!/bin/bash
-# Launch ivi with API keys from sidecar/.env
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-export GROQ_API_KEY=$(grep '^GROQ_API_KEY=' "$SCRIPT_DIR/sidecar/.env" | cut -d= -f2)
-export PERPLEXITY_API_KEY=$(grep '^PERPLEXITY_API_KEY=' "$SCRIPT_DIR/sidecar/.env" | cut -d= -f2)
-# Prefer Release build (HollerKit MLX needs optimization), fall back to Debug
-APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData/ivi-*/Build/Products/Release/ivi.app -maxdepth 0 2>/dev/null | head -1)
-if [ -z "$APP_PATH" ]; then
-    APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData/ivi-*/Build/Products/Debug/ivi.app -maxdepth 0 2>/dev/null | head -1)
+# (Re)start ivi. Always restarts the whole app: the sidecar is a child of the
+# app and exits with it, so killing only the sidecar doesn't recover.
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+APP="$ROOT/build/Build/Products/Release/ivi.app"
+if [ ! -d "$APP" ]; then
+    # Fallback: a Release build made from Xcode itself
+    APP=$(find ~/Library/Developer/Xcode/DerivedData/ivi-*/Build/Products/Release/ivi.app -maxdepth 0 2>/dev/null | head -1)
 fi
-if [ -z "$APP_PATH" ]; then
-    echo "ivi not built. Run: xcodegen generate && xcodebuild -project ivi.xcodeproj -scheme ivi -configuration Release build"
+if [ -z "$APP" ] || [ ! -d "$APP" ]; then
+    echo "ivi isn't built yet. Run: scripts/setup.sh"
     exit 1
 fi
-open "$APP_PATH" --env GROQ_API_KEY="$GROQ_API_KEY" --env PERPLEXITY_API_KEY="$PERPLEXITY_API_KEY"
+
+pkill -x ivi 2>/dev/null && sleep 1
+open "$APP"
+echo "Started $APP"

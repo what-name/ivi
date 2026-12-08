@@ -1,5 +1,5 @@
 {
-  "originHash" : "995cf2f4526b112cfa9f2ac0e5ee1655ec70a5ed2de6830fa1861688035bec62",
+  "originHash" : "120dc54fc419b1eaf1e866230e6eb8fd949b8b5258cb9f9990a1e7eac7f9cc18",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -20,12 +20,21 @@
       }
     },
     {
+      "identity" : "holler",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sentiuminc/holler",
+      "state" : {
+        "revision" : "017c4c9c895c243bc10b3a7dc250eff74c07cc67",
+        "version" : "0.11.0"
+      }
+    },
+    {
       "identity" : "mlx-audio-swift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sentiuminc/mlx-audio-swift.git",
       "state" : {
-        "revision" : "11b2692454c8b044c4d2f7d2d5af0207172a680d",
-        "version" : "0.31.3-holler.3"
+        "revision" : "047e33b62966949bbb6c9cb71a6de283feac1bd6",
+        "version" : "0.31.3-holler.4"
       }
     },
     {
