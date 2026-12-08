@@ -4,8 +4,14 @@ A native macOS notch agent that sees what's on your screen and controls your Mac
 
 > **Development Preview** — `ivi` is an active work in progress, published early so you can explore the code and try it locally. It builds and runs on Apple Silicon today, with some rough edges noted below.
 
-<!-- Demo video / GIF slot: drop recorded clip here -->
-<!-- ![ivi demo](assets/demo.gif) -->
+![ivi demo](https://github.com/what-name/ivi/releases/download/demo-assets/ivi-demo.gif)
+
+<details>
+<summary>Full 60fps video with audio (1920×1248 MP4)</summary>
+
+[Watch on ivi.computer](https://ivi.computer) or download [ivi-demo-final.mp4](https://github.com/what-name/ivi/releases/download/demo-assets/ivi-demo-final.mp4).
+
+</details>
 
 ---
 
